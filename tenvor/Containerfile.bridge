@@ -1,0 +1,10 @@
+# The engine image with Tenvor's engine bridge as its entrypoint (DESIGN.md 3.1). Built by `tenvor/build-image.sh OUT
+# BRIDGE` on top of the engine image it has just built, named by its image ID: one layer, the bridge binary; nothing of
+# the engine is rebuilt. The bridge is a static linux/amd64 Go binary from the product repository's cmd/engine-bridge.
+ARG ENGINE_IMAGE
+FROM ${ENGINE_IMAGE}
+ARG BRIDGE_SHA256
+ARG BRIDGE_SOURCE=unset
+LABEL org.tenvor.engine-bridge.sha256="${BRIDGE_SHA256}" org.tenvor.engine-bridge.source="${BRIDGE_SOURCE}"
+COPY --chmod=0755 tenvor-engine-bridge /usr/local/bin/tenvor-engine-bridge
+ENTRYPOINT ["/usr/local/bin/tenvor-engine-bridge"]

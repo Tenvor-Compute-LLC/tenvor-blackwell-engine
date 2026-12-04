@@ -1,0 +1,152 @@
+# Runtime image of the Basalt engine (github.com/jesdga95/basalt) for Tenvor nodes with an RTX 50-series card (sm_120).
+# Built from the source tree of this branch, `tenvor/v0.7.3`: upstream tag v0.7.3 (fc721dec25adfb0ea7fb1dcbc2bd05c6508599af)
+# plus only this `tenvor/` folder. No engine patch is applied here.
+#
+# Do not run podman build by hand: `tenvor/build-image.sh` makes the build context (the engine source at `src/`, this
+# file beside it) from the branch and passes the source identity in. It runs:
+#   podman build --pull=never --no-cache --format oci --timestamp=1796342400 --identity-label=false \
+#     --build-arg ... -f Containerfile.basalt-runtime -t localhost/tenvor-engine-b-runtime:v0.7.3-<tree> <context>
+# Both base images must already be in local storage, pulled by the digests below.
+#
+# Layout follows upstream's own Dockerfile, because the engine needs it: `basalt` takes its install root as the
+# directory above its binary (from /proc/self/exe), reads <root>/data/profiles and execs <root>/.venv/bin/python for
+# `basalt serve`, and the venv's scripts name the root absolutely. The root is /opt/engine (DESIGN.md 3.1: the shipped
+# image is not named Basalt); the vision sidecar is built but left out of the image (text only). The CUDA
+# libraries it links go to /usr/local/lib (one copy each), as in Tenvor's llama image. User `bench`, no FFmpeg (video
+# input off), no Linux NVIDIA driver library (the host or WSL2 supplies libcuda.so.1). Entrypoint: the engine binary.
+# `Containerfile.bridge` adds tenvor-engine-bridge on top of this image, by digest, as one layer and its entrypoint.
+
+ARG BASALT_COMMIT=fc721dec25adfb0ea7fb1dcbc2bd05c6508599af
+ARG BASALT_VERSION=0.7.3
+ARG BASALT_MODELS=qwen4exp
+ARG SOURCE_TREE=unset
+ARG ENGINE_TREE=unset
+ARG BRANCH_COMMIT=unset
+ARG BUILD_EPOCH=1796342400
+
+# NVIDIA CUDA 13.4.3 devel on Ubuntu 24.04, linux/amd64 manifest (the index digest is
+# 5626a7d0ecafe3e7c115a452f6b05f20f214f8509346196a7835b205dc5b7fd9). Build stage only.
+FROM docker.io/nvidia/cuda@sha256:cd530dd9b42a4866c2480b21cad7db0ff7b9c5b48c36455e7284328922963367 AS build
+
+ARG BASALT_COMMIT
+ARG BASALT_VERSION
+ARG BASALT_MODELS
+ARG SOURCE_TREE
+ARG ENGINE_TREE
+ARG BUILD_EPOCH
+ENV SOURCE_DATE_EPOCH=${BUILD_EPOCH} PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates cmake ninja-build python3 python3-venv \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /src/record \
+    && { echo "nvcc: $(nvcc --version | tail -2 | tr '\n' ' ')"; echo "gcc: $(gcc --version | head -1)"; \
+         echo "g++: $(g++ --version | head -1)"; echo "cmake: $(cmake --version | head -1)"; \
+         echo "ninja: $(ninja --version)"; echo "python3: $(python3 --version)"; \
+         echo "glibc: $(ldd --version | head -1)"; } | tee /src/record/toolchain.txt \
+    && dpkg-query -W -f '${Package} ${Version}\n' | sort > /src/record/build-packages.txt \
+    && gcc -dumpversion | grep -qE '^(1[3-9]|[2-9][0-9])' || { echo "GCC 13 or newer is required" >&2; exit 1; }
+
+WORKDIR /opt/engine
+COPY src/ /opt/engine/
+
+# The engine and its programs, for sm_120 as upstream's CMakeLists fixes it; tests off (upstream's default). The full
+# build log is in this build's own output; the record keeps its lines sorted (ninja's order varies). nvcc names its
+# temporary files after its process id and the linker keeps them as file symbols (126 of them in `basalt`): those
+# symbols alone are removed, so the binaries come out byte for byte the same from build to build. Code, data, the
+# CUDA fatbins and every function symbol are untouched (checked: the only differing bytes were in .symtab/.strtab).
+RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS="${BASALT_MODELS}" -DBUILD_TESTING=OFF \
+        2>&1 | tee /src/record/configure.log \
+    && grep -E '^[A-Z_]+:[A-Z]+=' build/CMakeCache.txt | grep -E '^(CMAKE_BUILD_TYPE|BASALT_|BUILD_TESTING|PEER_ADA|WERROR|CMAKE_CUDA_ARCHITECTURES|CMAKE_CUDA_RUNTIME_LIBRARY|CMAKE_CUDA_COMPILER:|CMAKE_CXX_COMPILER:|CMAKE_GENERATOR)' \
+        > /src/record/cmake-cache-options.txt \
+    && cmake --build build -j"$(nproc)" 2>&1 | tee /src/record/build-raw.log \
+    && sed -E 's/^\[[0-9]+\/[0-9]+\] //' /src/record/build-raw.log | LC_ALL=C sort > /src/record/build-lines-sorted.log \
+    && rm /src/record/build-raw.log \
+    && for b in basalt basalt-bench basalt-probe basalt-vision; do test -x "bin/${b}" || { echo "missing bin/${b}" >&2; exit 1; }; done \
+    && echo "as linked (differs from build to build in nvcc's temporary file names only):" && sha256sum bin/* \
+    && for f in bin/*; do objcopy --wildcard --strip-symbol='tmpxft_*' "${f}"; done \
+    && { sha256sum bin/*; stat -c '%s %n' bin/*; } | tee /src/record/bin-sha256.txt \
+    && ./bin/basalt --version 2>&1 | tee /src/record/version.txt \
+    && grep -qx "v${BASALT_VERSION}" /src/record/version.txt
+
+# The server's venv (requirements.txt pins every version), wheels only, no bytecode written by pip; bytecode is then
+# compiled with hashes instead of timestamps so it does not depend on file times.
+RUN python3 -m venv .venv \
+    && .venv/bin/pip install --no-cache-dir --no-compile --only-binary=:all: --report /src/record/pip-report.json \
+        -r requirements.txt 2>&1 | tail -2 \
+    && .venv/bin/pip freeze --all | tee /src/record/pip-freeze.txt \
+    && .venv/bin/python -m compileall -q --invalidation-mode unchecked-hash .venv/lib serve tools >/dev/null \
+    && .venv/bin/python -c "import serve.server" \
+    && echo "server imports" | tee /src/record/import-check.txt
+
+# What the runtime needs: the CUDA libraries the binaries link (copied once, dereferenced), never libcuda; the CUDA code
+# in each binary listed.
+RUN mkdir -p /stage/usr/local/lib /stage/usr/local/share/tenvor \
+    && for f in bin/*; do echo "== ${f}"; ldd "${f}" | sed -E 's/ \(0x[0-9a-f]+\)//'; done > /src/record/ldd-build.txt 2>&1 \
+    && awk '/=> \/usr\/local\/cuda/ {print $3}' /src/record/ldd-build.txt | sort -u > /src/record/cuda-libs.txt \
+    && cat /src/record/cuda-libs.txt \
+    && { test ! -s /src/record/cuda-libs.txt || xargs -a /src/record/cuda-libs.txt cp -L -t /stage/usr/local/lib/; } \
+    && test ! -e /stage/usr/local/lib/libcuda.so && test ! -e /stage/usr/local/lib/libcuda.so.1 \
+    && for f in bin/*; do echo "== ${f}"; cuobjdump --list-elf "${f}" 2>&1 | sed 's/.*\.\(sm_[0-9a-z]*\)\..*/\1/' | sort | uniq -c; done \
+        > /src/record/cuda-elf-archs.txt \
+    && { echo "basalt upstream commit ${BASALT_COMMIT}"; echo "branch source tree ${SOURCE_TREE}"; \
+         echo "engine tree (branch without tenvor/) ${ENGINE_TREE}"; echo "BASALT_MODELS=${BASALT_MODELS}"; } \
+        > /src/record/source-identity.txt \
+    && cp /src/record/* /stage/usr/local/share/tenvor/ \
+    && rm -rf build bin/basalt-vision
+
+# Ubuntu 24.04 noble-20261110, linux/amd64 index (the base of Tenvor's llama runtime image; glibc 2.39).
+FROM docker.io/library/ubuntu@sha256:c1c5d8818eca0a4fd0c6c187d459a7af264e7fbf8561bde85e93be2a3bbc8f4a
+
+ARG BASALT_COMMIT
+ARG BASALT_VERSION
+ARG BASALT_MODELS
+ARG SOURCE_TREE
+ARG ENGINE_TREE
+ARG BRANCH_COMMIT
+LABEL org.opencontainers.image.title="tenvor-engine-b-runtime" \
+      org.opencontainers.image.version="${BASALT_VERSION}" \
+      org.opencontainers.image.source="https://github.com/jesdga95/basalt" \
+      org.opencontainers.image.revision="${BASALT_COMMIT}" \
+      org.opencontainers.image.licenses="MIT AND Apache-2.0" \
+      org.tenvor.basalt.commit="${BASALT_COMMIT}" \
+      org.tenvor.basalt.source-tree="${SOURCE_TREE}" \
+      org.tenvor.basalt.engine-tree="${ENGINE_TREE}" \
+      org.tenvor.basalt.branch-commit="${BRANCH_COMMIT}" \
+      org.tenvor.basalt.models="${BASALT_MODELS}" \
+      io.decompute.gpu.backend="cuda" \
+      io.decompute.cuda.architectures="sm_120" \
+      io.decompute.cuda.driver-floor="r580"
+
+# python3 is what the venv's python points at (3.12 in both stages). Nothing else: no FFmpeg, no driver library.
+RUN apt-get update && apt-get install -y --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /var/log/dpkg.log /var/log/apt/history.log /var/log/apt/term.log /var/log/alternatives.log \
+             /var/cache/debconf/*-old /var/cache/ldconfig/aux-cache \
+    && find /var/lib/dpkg -name '*-old' -delete
+
+COPY --from=build /opt/engine/.venv            /opt/engine/.venv
+COPY --from=build /opt/engine/bin              /opt/engine/bin
+COPY --from=build /opt/engine/serve            /opt/engine/serve
+COPY --from=build /opt/engine/tools            /opt/engine/tools
+COPY --from=build /opt/engine/data             /opt/engine/data
+COPY --from=build /opt/engine/requirements.txt /opt/engine/LICENSE /opt/engine/THIRD_PARTY_LICENSES /opt/engine/
+COPY --from=build /stage/usr/local/            /usr/local/
+
+RUN ldconfig \
+    && rm -f /var/cache/ldconfig/aux-cache \
+    && for f in /opt/engine/bin/*; do \
+         ! ldd "${f}" | grep 'not found' | grep -qv '^[[:space:]]*libcuda\.so\.1 ' \
+           || { echo "unresolved library in ${f} (only the driver's libcuda.so.1 may be missing)" >&2; ldd "${f}" >&2; exit 1; }; \
+       done \
+    && test ! -e /usr/local/lib/libcuda.so && test ! -e /usr/local/lib/libcuda.so.1 \
+    && ! find / -xdev \( -name 'libavcodec*' -o -name 'libnvidia-*' -o -name 'libcuda.so*' -o -name 'basalt-vision' \) | grep -q . \
+    && mkdir -p /usr/local/share/licenses/engine-b \
+    && ln -s /opt/engine/LICENSE /opt/engine/THIRD_PARTY_LICENSES /usr/local/share/licenses/engine-b/ \
+    && useradd --system --no-create-home --home-dir /data bench \
+    && install -d -o bench -g bench -m 0750 /data /models
+
+USER bench
+ENV HOME=/data PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH=/opt/engine/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+WORKDIR /opt/engine
+ENTRYPOINT ["/opt/engine/bin/basalt"]
