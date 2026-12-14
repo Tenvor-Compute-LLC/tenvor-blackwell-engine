@@ -313,7 +313,8 @@ FATAL_PREFIXES = ("ERR verify: timed out at layer ", "ERR verify batch: timed ou
 # Engine ERR texts that are the request's fault (a 400); any other ERR of a request is an engine failure (a 500).
 REQUEST_ERRS = ("prompt (", "bad request:", "sampling ", "logit_bias:", "grammar:", "ppl:",
                 "a token id is outside the vocabulary", "this engine was started without --vision",
-                "the prompt cannot end in an image")
+                "the prompt cannot end in an image",
+                "tb_reuse_refused", "tb_cont_refused", "reuse:", "cont:")   # Tenvor session: a refused claim is the request's
 
 
 def request_err(err: str, shown: str | None = None) -> ValueError:
@@ -2177,10 +2178,10 @@ class ProcessEngine:
 
     # ---- Tenvor session (engine --tenvor-session on): erase, seal, match, state of the one slot
     def tenvor_session(self) -> bool:
-        return bool((self.info or {}).get("tenvor_session"))
+        return bool((getattr(self, "info", None) or {}).get("tenvor_session"))
 
     def tenvor_boot(self) -> str:
-        b = (self.info or {}).get("tb_boot")
+        b = (getattr(self, "info", None) or {}).get("tb_boot")
         return str(b).zfill(16) if b is not None else ""
 
     def _tb_key(self) -> str:

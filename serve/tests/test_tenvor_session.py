@@ -98,6 +98,9 @@ FAKE = _patch(FAKE, '''        if slot is not None:
             held_slot.pop(slot, None)             # the run overwrites what the slot held''')
 FAKE = _patch(FAKE, '''        reused = min(max([lcp([int(x) for x in ids], h) for h in held], default=0), len(ids) - 1) if keep else 0''',
               '''        reused = tb_reused''')
+FAKE = _patch(FAKE, '''        if s0:
+            src = [sstore.get(slot, [])]''', '''        if s0 and False:   # the session fake decides reuse by the keys alone
+            src = [sstore.get(slot, [])]''')
 
 
 class TenvorSession(unittest.TestCase):
