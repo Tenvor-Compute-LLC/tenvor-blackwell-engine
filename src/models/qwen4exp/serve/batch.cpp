@@ -198,6 +198,16 @@ bool Engine::round_begin(int running, std::string& e) {
 // commit lands first; each row's pick goes to win_out.  The window is two halves: s0 runs settle, the rings, the slot
 // tables and the card-0 stage; s1 runs the stages after it (the chain's tail) and the counters.
 bool Engine::slot_windows(Session* const* ss, const basalt::model::DecodeRequest* reqs, int n, std::string& e) {
+    ++tb_batch_windows_;
+    if (tb_on_) {   // Tenvor session: a batch window never captures its graphs mid-run (round 6, item 1 a)
+        int R = 0;
+        for (int i = 0; i < n; ++i) R += reqs[i].n_tokens;
+        if (R >= 1 && R <= ver.max_t() && !ver.batch_rows_held(R)) {
+            basalt::log::warn("basalt serve", "tenvor-session: a %d-row batch window would capture its graphs mid-run: refused", R);
+            e = "tenvor-session: a batch window without its graphs captured at the start";
+            return false;
+        }
+    }
     WinArgs w;
     return slot_windows_s0(ss, reqs, n, 0, w, e) && slot_windows_s1(w, e);
 }

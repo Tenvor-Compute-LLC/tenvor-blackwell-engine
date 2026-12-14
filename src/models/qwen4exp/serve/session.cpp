@@ -625,6 +625,7 @@ Result Session::restore_cells_read(const std::vector<basalt::core::ConversationK
 Result Session::forget_draft_context(bool between) {
     std::string err;
     if (e_.dm_on || e_.mtp_on) return {Status::Error, "tenvor-session: only the dflash2 drafter's context can be forgotten"};
+    e_.tb_on_ = true;
     if (e_.df_on && !e_.dflash2.forget_context(err)) return {Status::Error, err};
     // the draft-length rules learn a keep threshold from every window's outcome (round 5: C kept fewer drafts after
     // its own conversation than after another text, with identical chances): back to a fresh load's

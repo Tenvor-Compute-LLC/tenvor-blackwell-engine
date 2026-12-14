@@ -246,6 +246,13 @@ Flow Runtime::dispatch() {
         std::fflush(stdout);
         return Flow::next;
     }
+    // Tenvor session: the placement restore maps the expert cache back to the start's size; a changed reserve or a
+    // suspended cache would make it over-commit or fail on every forget, so a session engine refuses both
+    if (tb_session && (line.rfind("VRAM", 0) == 0 || line == "SLEEP" || line == "WAKE")) {
+        std::printf("ERR %s: not in a Tenvor session\n", line.rfind("VRAM", 0) == 0 ? "VRAM" : line.c_str());
+        std::fflush(stdout);
+        return Flow::next;
+    }
     if (line.rfind("VRAM", 0) == 0) {   // between requests, not a request
         std::string verr;
         if (batch_on()) verr = "VRAM: not while batch slots are decoding";

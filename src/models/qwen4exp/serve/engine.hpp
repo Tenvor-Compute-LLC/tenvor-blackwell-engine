@@ -616,7 +616,13 @@ private:
     /// Tenvor session: the expert cache's placement as the start left it (taken when the first slot is prepared), and its
     /// restore on a forget, so where an expert is computed never follows an earlier customer's prompts (review round 3).
     std::vector<int32_t> tb_res0_;
-    int64_t tb_live0_ = 0, tb_mapped0_ = 0;   ///< the cache's live slots when the start placement was taken
+    int64_t tb_live0_ = 0, tb_mapped0_ = 0;
+    /// Tenvor session (round 6): set by the first forget; the windows run since the last forget (solo, batch) and the
+    /// batch window graphs captured or given up meanwhile, reported by each restore line
+    bool tb_on_ = false;
+    uint64_t tb_forgets_seen_ = 0;
+    std::string tb_start_refusal_;   ///< non-empty: the start is below the pinned plan, prepare() refuses
+    int64_t tb_solo_windows_ = 0, tb_batch_windows_ = 0;   ///< the cache's live slots when the start placement was taken
     void tb_snapshot_residency();
     bool tb_restore_residency(std::string& e);
     bool peer_take(const std::vector<int32_t>& off, std::string& e);

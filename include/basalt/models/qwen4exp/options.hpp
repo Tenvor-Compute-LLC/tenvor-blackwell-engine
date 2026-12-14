@@ -124,6 +124,10 @@ struct Options : CommonOptions {
     /// as the verify windows, so no expert's device ever follows the (load-dependent) residency. Every decode expert then
     /// crosses PCIe: measured 27 to 33 tok/s on an RTX 5060 Ti (against 86 to 110 without it). Off: upstream's diag.
     bool tenvor_fixed_dispatch = false;
+    /// --tenvor-kv-budget-mib M (Tenvor, with --reproducible): the elastic K/V's startup budget is M MiB above what
+    /// the sessions back, instead of the card's free memory read at the start (which follows whatever else holds the
+    /// card, a previous process included); a start with less than M MiB free refuses to serve. 0: upstream's reading.
+    int64_t tenvor_kv_budget_mib = 0;
     /// gpu-mode peer: the expert tier's cards after the main one (the first is `peer_device`; -1 and empty: none), from
     /// the run's cards (CommonOptions::gpus)
     int peer_device = -1;

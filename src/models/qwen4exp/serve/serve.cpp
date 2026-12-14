@@ -298,6 +298,15 @@ void Engine::init_repro_kv_budget() {
         return;
     }
     const int64_t tracked = tracked_kv_vram();
+    if (o.tenvor_kv_budget_mib > 0) {   // Tenvor: the budget is the plan's, not the card's state at this moment
+        const int64_t want = o.tenvor_kv_budget_mib << 20;
+        if ((int64_t) free_b < want) {
+            tb_start_refusal_ = "the card has " + std::to_string(free_b >> 20) + " MiB free after the load, below the " +
+                                std::to_string(o.tenvor_kv_budget_mib) + " MiB K/V budget the plan pins";
+            basalt::log::error("basalt serve", "tenvor: %s", tb_start_refusal_.c_str());
+        }
+        free_b = (size_t) want;
+    }
     repro_kv_budget_ = basalt::program::kv_startup_budget((int64_t) free_b, tracked);
     basalt::log::info("basalt serve", "reproducible elastic KV: %lld MiB free in the startup budget",
                       (long long) ((*repro_kv_budget_ - tracked) >> 20));
@@ -308,6 +317,7 @@ basalt::model::Result Session::prepare() {
     // with nothing left to allocate.
     if (b_ == 0) {
         e_.init_repro_kv_budget();
+        if (!e_.tb_start_refusal_.empty()) return {basalt::model::Status::Error, "tenvor: " + e_.tb_start_refusal_};
         e_.state_kv_ceiling();
         e_.tb_snapshot_residency();
     }

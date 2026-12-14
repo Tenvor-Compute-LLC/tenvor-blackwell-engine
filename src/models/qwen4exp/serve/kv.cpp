@@ -1,5 +1,6 @@
 // src/models/qwen4exp/serve/kv.cpp - kv operations.
 #include "basalt/core/device_copy.hpp"
+#include "basalt/core/diag.hpp"
 #include "basalt/core/gpu_mem_info.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "admission.hpp"
@@ -919,15 +920,18 @@ static int64_t tb_peak_rss_mib() {
 // the process, and its caller must replace it.
 bool Engine::tb_restore_residency(std::string& e) {
     const auto t0 = std::chrono::steady_clock::now();
+    kv_mapped_at = {};   // the paged-driver settle wait follows only this request's own K/V maps (round 6, item 5)
+    struct Zero { Engine& x; ~Zero() { x.tb_solo_windows_ = x.tb_batch_windows_ = 0; } } zero{*this};
     int64_t moved = 0, from_pack = 0, missing = 0, displaced = 0, in_place = 0, wrong_after = 0;
     const auto note = [&](const char* how) {
         basalt::log::info("basalt serve",
                           "tenvor-session restore: %s; %lld in place, %lld displaced cleared, %lld refilled (%lld from the pack), "
-                          "%lld unavailable, %lld off the start's placement after, %lld live of %lld slots, %.1f ms, peak RSS %lld MiB",
+                          "%lld unavailable, %lld off the start's placement after, %lld live of %lld slots, %.1f ms, peak RSS %lld MiB; "
+                          "windows since the last forget: %lld solo, %lld batch",
                           how, (long long) in_place, (long long) displaced, (long long) moved, (long long) from_pack,
                           (long long) missing, (long long) wrong_after, (long long) xcache.slots(), (long long) xcache.full_slots(),
                           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
-                          (long long) tb_peak_rss_mib());
+                          (long long) tb_peak_rss_mib(), (long long) tb_solo_windows_, (long long) tb_batch_windows_);
     };
     if (host_res.empty() && tb_res0_.empty()) { note("no expert cache"); return true; }
     if (tb_res0_.size() != host_res.size()) {
@@ -983,6 +987,28 @@ bool Engine::tb_restore_residency(std::string& e) {
         relend();
     }
     for (size_t j = 0; j < host_res.size(); ++j) wrong_after += host_res[j] != tb_res0_[j];
+    // test builds (--exp tb_verify_slots=N): N sampled slots read back and compared to the pack's bytes of the expert
+    // the table names (round 6, item 5); a mismatch fails the forget
+    if (const int64_t nv = (int64_t) basalt::core::exp_flag("tb_verify_slots", 0); nv > 0 && wrong_after == 0) {
+        std::vector<size_t> held;
+        for (size_t j = 0; j < host_res.size(); ++j) if (host_res[j] >= 0) held.push_back(j);
+        const size_t step = std::max<size_t>(1, held.size() / (size_t) nv);
+        std::vector<uint8_t> buf;
+        int64_t checked = 0;
+        for (size_t k = (size_t) (tb_forgets_seen_++ % step); k < held.size(); k += step) {
+            const size_t j = held[k];
+            const int64_t layer = (int64_t) j / g.n_expert, ex = (int64_t) j % g.n_expert;
+            const int64_t bytes = (int64_t) lay.blob_size(layer, ex);
+            buf.resize((size_t) bytes);
+            if (!srcp->copy_blob(layer, ex, buf.data()) || !xc.verify_slot(host_res[j], buf.data(), ferr, bytes)) {
+                e = "tenvor-session: slot " + std::to_string(host_res[j]) + " does not hold its expert's bytes: " + ferr;
+                note("NOT restored (bytes)");
+                return false;
+            }
+            ++checked;
+        }
+        basalt::log::info("basalt serve", "tenvor-session restore: %lld sampled slots hold their experts' bytes", (long long) checked);
+    }
     if (missing > 0 || wrong_after > 0) {
         note("NOT restored");
         e = "tenvor-session: the expert placement after the forget is not the start's";

@@ -39,6 +39,7 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
     else if (a == "--diag-main-card-bits") basalt::core::diagnostics().main_card_bits = true;
     else if (a == "--diag-fixed-experts") o.diag_fixed_experts = true;
     else if (a == "--tenvor-fixed-dispatch") o.tenvor_fixed_dispatch = true;
+    else if (a == "--tenvor-kv-budget-mib") o.tenvor_kv_budget_mib = std::max(0LL, std::atoll(args.next("--tenvor-kv-budget-mib")));
     else if (a == "--stage-timing") o.stage_timing = true;
     else if (a == "--graph-only") { o.graph_only = true; o.generates = false; }
     else if (a == "--gpu-only-full") o.gpu_only_full = true;

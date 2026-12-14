@@ -106,6 +106,7 @@ void Runtime::tb_forget_body(bool between, int64_t* tokens, int64_t* checkpoints
     tb_last_reused = 0;
     tb_last_prefix.clear();
     tb_cont_token = 0;
+    ram_low_steady = false;   // the RAM guard's memory of earlier requests' pressure (round 6, item 5)
     if (!tb_forget_engine(between)) tb_fault = true;   // prompt-lookup table, draft policies, the drafter's context rows
     ++tb_forgets;
     if (tokens != nullptr) *tokens = held;

@@ -110,6 +110,7 @@ void Engine::solo_leave(std::string& e) {
 }
 
 Result Engine::solo_window(int b, const basalt::model::DecodeRequest& r) {
+    ++tb_solo_windows_;
     constexpr int MR = basalt::kernels::kVerifySegMaxT;
     std::string e;
     if (r.n_tokens < 1 || r.n_tokens > MR) return {Status::Error, "a window of " + std::to_string(r.n_tokens) + " rows"};
