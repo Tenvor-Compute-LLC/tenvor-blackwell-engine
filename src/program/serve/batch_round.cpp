@@ -314,6 +314,8 @@ bool Runtime::slot_window_accept(int b, SlotWin& w) {
                                         logprob_fields(lp_rows.data() + (size_t) i * basalt::kernels::kLogprobStride, y, sl.lp_top) + "\n");
         sl.ids.push_back(i == 0 ? win_[0] : (w.tree_acc >= 0 ? out_[(size_t) i - 1] : win_[(size_t) i]));
         ++sl.produced;
+        if (sl.first_ms < 0 && sl.req_r0 != Clock::time_point{})   // Tenvor: the phase line's first token
+            sl.first_ms = std::chrono::duration<double, std::milli>(Clock::now() - sl.req_r0).count();
         ++sl.p;
         sl.x = y;
         if (sl.sfx) sl.sfx->append(y);
@@ -490,8 +492,9 @@ void Runtime::end_slot(int b, const char* fin) {
         }
         tb_issue_cont(cont_ok);
     }
-    char tbc[32] = "";   // Tenvor session: the run's continuation token closes its own BDONE line
-    if (tb_session) std::snprintf(tbc, sizeof tbc, " tbc=%016llx", (unsigned long long) tb_cont_token);
+    char tbc[48] = "";   // Tenvor session: the run's continuation token closes its own BDONE line
+    if (tb_session)
+        std::snprintf(tbc, sizeof tbc, " tbc=%016llx%s", (unsigned long long) tb_cont_token, slot_session(b).tb_short() ? " tb_short=1" : "");
     std::printf("BDONE %d %lld %s %.1f %lld %lld %lld %lld %lld %lld%s\n", b, (long long) sl.produced, fin, ms,
                 (long long) sl.drafts_accepted, (long long) sl.drafts_offered, (long long) sl.windows,
                 (long long) lc.hits, (long long) lc.lookups, (long long) lc.offloaded, tbc);
@@ -516,10 +519,14 @@ void Runtime::end_slot(int b, const char* fin) {
                           (long long) (sl.sum_drafts_accepted + sl.drafts_accepted), (long long) (sl.sum_drafts_offered + sl.drafts_offered),
                           sl.checks.size(), std::strcmp(fin, "cancel") == 0 ? " (cancelled)" : "");
         log_expert_counts(sl.sum_hits + lc.hits, sl.sum_lookups + lc.lookups, sl.sum_offloaded + lc.offloaded);
-        if (tb_session) {   // finding 3: the request's pack reads, whole request, in the engine's own log
+        if (tb_session) {   // finding 3 and the phases: the whole request, in the engine's own log
             const auto c = slot_session(b).expert_counts();
-            basalt::log::info("basalt serve", "tenvor-session: the request read %lld experts (%.1f MB) from the pack",
-                              (long long) (c.pack_reads - sl.pack_reads0), c.pack_mb - sl.pack_mb0);
+            basalt::log::info("basalt serve", "tenvor-session: the request read %lld experts (%.1f MB) from the pack; offloaded %lld, "
+                              "windows %lld", (long long) (c.pack_reads - sl.pack_reads0), c.pack_mb - sl.pack_mb0,
+                              (long long) (sl.sum_offloaded + lc.offloaded), (long long) sl.windows);
+            const double wall = std::chrono::duration<double, std::milli>(Clock::now() - sl.req_r0).count();
+            basalt::log::info("basalt serve", "tenvor-session: phases: prompt read %.0f ms, first token at %.0f ms, decode %.0f ms, "
+                              "wall %.0f ms", sl.sum_prompt_ms, sl.first_ms, all_ms, wall);
         }
     }
     const bool was_swapped = sl.swapped;

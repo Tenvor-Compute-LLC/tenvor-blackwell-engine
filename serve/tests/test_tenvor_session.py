@@ -230,6 +230,20 @@ class TenvorSession(unittest.TestCase):
         self.assertEqual(code, 503, f)
         self.assertEqual(f["error"]["message"], "tb_forget_incomplete")
 
+    def test_a_short_done_marks_the_process_and_the_timings(self):
+        # guard 1 (round 9): ` tb_short=1` on a DONE/BDONE marks the process for replacement; the reply's timings say so
+        from serve.engine import process as p
+        from serve.service import request_timings
+        p.TB_SHORT = False
+        try:
+            self.assertNotIn("tenvor_short", request_timings(10, 2, {"prompt_ms": 1.0, "decode_ms": 1.0}))
+            with TenvorRequest(0):
+                tenvor_note_done("DONE 4 300 1.0 2.0 stop 0 0 0 0 0 0 0 0.0 300 0 1 tbc=00ab00ab00ab00ab tb_short=1".split())
+            self.assertTrue(p.TB_SHORT)
+            self.assertTrue(request_timings(10, 2, {"prompt_ms": 1.0, "decode_ms": 1.0})["tenvor_short"])
+        finally:
+            p.TB_SHORT = False
+
     def test_session_commands_answer_409_while_a_request_runs(self):
         done = threading.Event()
 

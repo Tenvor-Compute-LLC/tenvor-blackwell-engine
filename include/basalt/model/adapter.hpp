@@ -421,6 +421,9 @@ public:
     virtual Result set_history(const int32_t* tokens, int64_t n) { (void) tokens; (void) n; return {}; }
     /// Tenvor session: drafter state learned from earlier requests (vocabulary context rows) back to a fresh load's.
     virtual Result forget_draft_context(bool between) { (void) between; return {}; }
+    /// Tenvor (guard 1): live free card memory fell below the pinned K/V plan in this process; the request that saw it
+    /// completes, and the process must be replaced before the next request.
+    virtual bool tb_short() const { return false; }
     /// A PROBE verb of the model's own (`PROBE adapt ...`, or a `PROBE set` key the engine does not know: `line` is the whole
     /// command), between requests. The model writes its own `PROBE end ...` reply line; a failure's message is the ERR.
     virtual Result probe_command(const std::string& line) { (void) line; return {Status::NotImplemented, "PROBE: expected PROBE rates or PROBE set"}; }

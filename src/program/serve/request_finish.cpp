@@ -131,11 +131,19 @@ Flow Request::complete() {
     if (!ram_out && yielded_at >= 0) std::printf("YIELDED %d %lld\n", yielded_slot, (long long) yielded_at);
     // Tenvor session: the run's continuation token closes its own DONE line (` tbc=<hex>`, after every upstream field), so
     // the thread that reads this run's DONE holds it, whatever other request runs meanwhile
-    char tbc[32] = "";
-    if (runtime_.tb_session) std::snprintf(tbc, sizeof tbc, " tbc=%016llx", (unsigned long long) runtime_.tb_cont_token);
-    if (runtime_.tb_session && !ram_out && runtime_.admit_slot < 0)   // finding 3: in the engine's own log
-        basalt::log::info("basalt serve", "tenvor-session: the request read %lld experts (%.1f MB) from the pack, %lld from RAM",
-                          (long long) dc.file_blobs, dc.file_mb, (long long) dc.ram_blobs);
+    char tbc[48] = "";
+    if (runtime_.tb_session)
+        std::snprintf(tbc, sizeof tbc, " tbc=%016llx%s", (unsigned long long) runtime_.tb_cont_token,
+                      runtime_.slot_session(0).tb_short() ? " tb_short=1" : "");
+    if (runtime_.tb_session && !ram_out && runtime_.admit_slot < 0) {   // finding 3 and the phases, in the engine's own log
+        const auto now = Clock::now();
+        const double wall = std::chrono::duration<double, std::milli>(now - r0).count();
+        const double first = t_first != Clock::time_point{} ? std::chrono::duration<double, std::milli>(t_first - r0).count() : -1.0;
+        basalt::log::info("basalt serve", "tenvor-session: the request read %lld experts (%.1f MB) from the pack; offloaded %lld, "
+                          "windows %lld", (long long) dc.file_blobs, dc.file_mb, (long long) dc.offloaded, (long long) windows);
+        basalt::log::info("basalt serve", "tenvor-session: phases: prompt read %.0f ms, first token at %.0f ms, decode %.0f ms, "
+                          "wall %.0f ms", prompt_ms, first, decode_ms, wall);
+    }
     if (!ram_out) std::printf("DONE %lld %lld %.1f %.1f %s %lld %lld %lld %lld %lld %lld %lld %.1f %lld %lld %lld%s\n",
                 (long long) produced_n,
                 (long long) n, prompt_ms, decode_ms, finish, (long long) draft_accepted, (long long) draft_offered,
@@ -214,6 +222,9 @@ Flow Request::complete() {
                 const auto c = runtime_.slot_session(runtime_.admit_slot).expert_counts();
                 sl.pack_reads0 = c.pack_reads - dc.file_blobs;
                 sl.pack_mb0 = c.pack_mb - dc.file_mb;
+                sl.req_r0 = r0;
+                sl.first_ms = t_first != Clock::time_point{} ? std::chrono::duration<double, std::milli>(t_first - r0).count() : -1.0;
+                sl.sum_prompt_ms = prompt_ms;
             }
             in_batch = true;
             sl.ids = runtime_.live;

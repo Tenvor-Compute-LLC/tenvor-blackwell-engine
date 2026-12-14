@@ -134,6 +134,7 @@ bool Runtime::tb_command(const std::string& line) {
                       (unsigned long long) tb_epoch, tb_sealed ? 1 : 0, (long long) (tb_sealed ? tb_sealed_n : 0),
                       checks.size() + (bs.empty() ? 0 : bs[0].checks.size()), (unsigned long long) tb_forgets,
                       (unsigned long long) tb_boot);
+        if (slot_session(0).tb_short()) std::strcat(head, " short=1");   // guard 1 fired: the process must be replaced
         answer(head);
         return true;
     }

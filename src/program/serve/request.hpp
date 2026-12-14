@@ -78,6 +78,7 @@ protected:
     bool bad{};
     std::vector<int32_t> ids32{};
     Clock::time_point r0{};
+    Clock::time_point t_first{};   ///< Tenvor: when the request's first token went out (the phase line)
     bool want_cvec{};
     int slot_b{};
     bool in_slot{};

@@ -489,6 +489,9 @@ public:
         std::string sum_prompt;
         double sum_ms = 0;
         int64_t sum_drafts_accepted = 0, sum_drafts_offered = 0, sum_hits = 0, sum_lookups = 0, sum_offloaded = 0;
+        Clock::time_point req_r0{};   ///< Tenvor: the request's start, for its phase line
+        double first_ms = -1;          ///< Tenvor: its first token, ms after the start (-1: not yet)
+        double sum_prompt_ms = 0;      ///< Tenvor: its prompt read
         int64_t pack_reads0 = 0;   ///< Tenvor: the pack-read counters when the request began (its summary reports the delta)
         double pack_mb0 = 0;
         // a short prompt the slot reads in its windows (Request::defer_read): the prompt tokens after `x`, fed as forced

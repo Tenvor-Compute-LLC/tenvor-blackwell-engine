@@ -277,6 +277,7 @@ Flow Request::decode_loop(B& b) {
                 std::printf("T %d\n", (int) outv[(size_t) i]);
                 basalt::core::progress_beat();
                 ++produced_n;
+                if (produced_n == 1) t_first = Clock::now();   // Tenvor: the phase line's first token
                 b.on_token(outv[(size_t) i]);
                 eos = ppl == nullptr &&
                       std::find(eos_ids.begin(), eos_ids.end(), (int64_t) outv[(size_t) i]) != eos_ids.end();

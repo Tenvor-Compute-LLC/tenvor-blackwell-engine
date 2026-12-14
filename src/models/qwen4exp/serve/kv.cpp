@@ -65,7 +65,8 @@ int64_t Engine::kv_vram_room(int side, int64_t live_free, int64_t reserve) const
     const auto room = basalt::program::kv_budget_room(budget, tracked, reserve, live_free);
     if (tb_on_ && room.usable < room.planned && !tb_live_short_.exchange(true))
         basalt::log::error("basalt serve", "tenvor-session: the card's free memory is %lld MiB below the pinned K/V plan "
-                           "(another process holds it): this request fails and the process must be replaced",
+                           "(another process holds it): this request completes on live room; the process must be "
+                           "replaced before the next request",
                            (long long) ((room.planned - room.usable) >> 20));
     if (room.usable < room.planned && !repro_kv_pressure_noted_.exchange(true, std::memory_order_relaxed)) {
         basalt::log::warn("basalt serve", "reproducible elastic KV: live room %lld bytes below plan (usable %lld bytes after reserve)",

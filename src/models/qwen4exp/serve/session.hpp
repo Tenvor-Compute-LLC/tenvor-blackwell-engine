@@ -87,6 +87,7 @@ public:
     int64_t disk_row_cells() const override { return basalt::kernels::qsa_real_shapes().idx_block; }
     basalt::model::Result set_history(const int32_t* tokens, int64_t n) override;
     basalt::model::Result forget_draft_context(bool between) override;
+    bool tb_short() const override { return e_.tb_live_short_; }
 
     // pictures
     bool reads_patches() const override;

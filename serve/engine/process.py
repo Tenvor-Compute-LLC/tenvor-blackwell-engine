@@ -239,9 +239,17 @@ class TenvorRequest:
         return False
 
 
+# Tenvor guard 1: a DONE/BDONE ended with ` tb_short=1` (live card memory fell below the pinned K/V plan during that
+# request). The reply stands; the engine refuses every later request, and the process must be replaced. Process-wide.
+TB_SHORT = False
+
+
 def tenvor_note_done(fields) -> None:
     """A DONE or BDONE line read on this thread (its words): its continuation token (` tbc=<hex>`, the last word)
-    becomes this request's, and only this request's."""
+    becomes this request's, and only this request's; ` tb_short=1` marks the process for replacement."""
+    global TB_SHORT
+    if "tb_short=1" in fields:
+        TB_SHORT = True
     st = getattr(_TB_CTX, "state", None)
     if st is None:
         return
@@ -2284,6 +2292,10 @@ class ProcessEngine:
             k, _, v = kv.partition("=")
             out[k] = v if k == "boot" else int(v)
         out["sealed"] = bool(out.get("sealed"))
+        if out.get("short"):
+            out["short"] = True
+        else:
+            out.pop("short", None)
         out["boot"] = self.tenvor_boot()
         return out
 
