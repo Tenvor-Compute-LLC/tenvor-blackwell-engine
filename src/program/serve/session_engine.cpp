@@ -21,6 +21,8 @@
 #include "basalt/program/probe_rates.hpp"
 #include "basalt/protocol.hpp"
 #include "basalt/spec/draft_policy.hpp"
+
+#include <tuple>
 #include "basalt/vision/ffmpeg_api.hpp"
 #include "basalt/vision/video.hpp"
 
@@ -65,6 +67,7 @@ public:
         const double off_card = session().off_card_expert_share();
         policy.emplace(session().max_window(), 0.03, session().timed_windows() && !o.reproducible, off_card);
         bpolicy.emplace(session().max_window(), 0.03, session().timed_windows() && !o.reproducible, off_card);
+        policy_start_ = std::make_tuple(session().max_window(), session().timed_windows() && !o.reproducible, off_card);
         if (lookup_on()) sfx.emplace(std::max(1, o.suffix_draft), 64, (size_t) o.max_context + 4096);
         if (o.batch > 0) {
             bs.resize((size_t) o.batch);
@@ -1308,7 +1311,16 @@ public:
     /// Prompt lookup (--suffix-draft) for a model whose sessions take copied drafts: the solo request's history.
     bool lookup_on() const { return o.suffix_draft > 0 && sessions_[0]->copy_drafts(); }
     std::optional<basalt::spec::SuffixDrafter> sfx;
-    void tb_forget_engine() override { if (sfx) sfx->reset(); }   // Tenvor: the solo prompt-lookup history goes too
+    // Tenvor: what a forget must also drop beside the conversation: the solo prompt-lookup history, and both draft-window
+    // policies, which learn from every round (its drafts' outcomes and, timed, its cost): back to what a freshly started
+    // process has, so the next request's windows (and with them its numerics) do not follow the previous customer's
+    std::tuple<int, bool, double> policy_start_{};
+    void tb_forget_engine() override {
+        if (sfx) sfx->reset();
+        const auto [max_t, timed, off_card] = policy_start_;
+        policy.emplace(max_t, 0.03, timed, off_card);
+        bpolicy.emplace(max_t, 0.03, timed, off_card);
+    }
     /// --draft-log FILE, opened once.
     FILE* draft_log() {
         static FILE* const f = basalt::platform::open_file_utf8(basalt::core::diagnostics().draft_log, "a");
