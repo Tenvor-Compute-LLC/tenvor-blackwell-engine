@@ -244,6 +244,12 @@ class TenvorRequest:
 TB_SHORT = False
 
 
+def tenvor_engine_ready() -> None:
+    """A new engine process reported READY: the mark belonged to the process that is gone (review round 9)."""
+    global TB_SHORT
+    TB_SHORT = False
+
+
 def tenvor_note_done(fields) -> None:
     """A DONE or BDONE line read on this thread (its words): its continuation token (` tbc=<hex>`, the last word)
     becomes this request's, and only this request's; ` tb_short=1` marks the process for replacement."""
@@ -640,6 +646,7 @@ class ProcessEngine:
         if self.info.get("tenvor_session"):             # Tenvor: no request's tool order is remembered past it
             from serve import frontend
             frontend.tools_as_sent()
+        tenvor_engine_ready()                           # Tenvor: a new process is unmarked
         self.ended = False                              # READY: alive from here
         # stdout is pumped on a thread so requests can wait with a timeout
         self.lines: queue.Queue = queue.Queue()

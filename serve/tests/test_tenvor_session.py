@@ -52,7 +52,9 @@ FAKE = _patch(FAKE, '''    if line.startswith("PMATCH "):''', '''    if line.sta
         if active:
             print("ERR " + line.split()[0] + ": busy", flush=True)
             continue
-        if line in ("TBFORGET", "TBSEAL") and tlog and os.path.exists(tlog + ".fault"):
+        if line == "TBSEAL" and tlog and os.path.exists(tlog + ".short"):
+            print("ERR TBSEAL: tb_short_refused", flush=True)
+        elif line in ("TBFORGET", "TBSEAL") and tlog and os.path.exists(tlog + ".fault"):
             print("ERR " + line + ": tb_forget_incomplete", flush=True)
         elif line == "TBFORGET":
             TB.update(sealed=None, last=None, forgets=TB['forgets'] + 1)
@@ -243,6 +245,16 @@ class TenvorSession(unittest.TestCase):
             self.assertTrue(request_timings(10, 2, {"prompt_ms": 1.0, "decode_ms": 1.0})["tb_short"] == 1)
         finally:
             p.TB_SHORT = False
+
+    def test_a_marked_process_refuses_a_seal_and_a_new_engine_is_unmarked(self):
+        from serve.engine import process as p
+        Path(str(self.lines) + ".short").write_text("1")
+        code, f = self.post("/tenvor/v1/session/seal", {})
+        self.assertEqual(code, 503, f)
+        self.assertEqual(f["error"]["message"], "tb_short_refused")
+        p.TB_SHORT = True
+        p.tenvor_engine_ready()                  # what a new engine's READY does
+        self.assertFalse(p.TB_SHORT)
 
     def test_the_engine_log_stops_at_its_cap_and_never_raises(self):
         from serve.engine.process import CappedLog
