@@ -79,6 +79,10 @@ def _argument_text(value) -> str:
         return repr(value)
 
 
+# --no-monitor (added by Tenvor Compute LLC): no request is recorded at all
+DISABLED = False
+
+
 class Monitor:
     """The last RECORDS requests of one model, kept in memory until the server restarts."""
 
@@ -90,6 +94,9 @@ class Monitor:
 
     # ------------------------------------------------------------------ lifecycle
     def begin(self, path: str, req: dict):
+        if DISABLED:
+            self.trace.record = None
+            return {}
         try:
             raw = json.dumps(req, ensure_ascii=False, indent=2)
         except (TypeError, ValueError):

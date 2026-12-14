@@ -24,7 +24,7 @@ from serve.api.anthropic import anthropic_collect, anthropic_events
 from serve.api.documents import sources as document_sources
 from serve.engine.errors import (ClientGone, EngineDied, EngineError, EngineStarting, EngineStuck, GpuBusy, ModelBusy,
                                  ModelUnavailable, ServerStarting)
-from serve.engine.process import WakeEvent
+from serve.engine.process import TenvorBusy, TenvorRequest, WakeEvent
 from serve.api.grammar import REQUEST_KEY as GRAMMAR_KEY
 from serve.api.logit_bias import REQUEST_KEY as BIAS_KEY, checked as checked_bias
 from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, checked as checked_logprobs
@@ -608,6 +608,10 @@ def make_handler(target: Service | Router):
                         "images": shown.vision is not None, "api_key": bool(shared.api_key),
                         "loaded": shown.loaded(), "loading": shown.loading, "service": "basalt",
                         "percent": load.get("percent") if load else None, "swap": router.swap_status()}
+                eng = shown.engine
+                if hasattr(eng, "tenvor_session") and eng.tenvor_session():   # Tenvor Blackwell Engine
+                    body["tenvor_session"] = True
+                    body["tb_boot"] = eng.tenvor_boot()
                 if shown.loading and getattr(shared, "health_loading_503", False):
                     # --health-loading 503: a proxy in front takes any 200 as ready; this is the load, in the shape it reads
                     pct = body["percent"]
@@ -618,6 +622,10 @@ def make_handler(target: Service | Router):
                                             "message": message},
                                       {"Retry-After": str(RETRY_AFTER_S)})
                 self._json(200, body)
+            elif path == "/tenvor/v1/session":
+                if not self._authorized():
+                    return
+                self._tenvor("state", None)
             elif path == "/status":
                 if not self._authorized():                  # it shows the last answer's tail
                     return
@@ -832,6 +840,9 @@ def make_handler(target: Service | Router):
                         self._json(503, {"error": {"type": "server_error", "message": str(e)}})
                     except ValueError as e:
                         self._json(409, {"error": {"type": "server_error", "message": str(e)}})
+                    return
+                if path in ("/tenvor/v1/session/forget", "/tenvor/v1/session/seal", "/tenvor/v1/session/match"):
+                    self._tenvor(path.rsplit("/", 1)[1], req)
                     return
                 requested = req.get("model")
                 # llama.cpp's tokenizer and template routes name no model: the shown one's tokenizer, as /props describes it
@@ -1093,7 +1104,63 @@ def make_handler(target: Service | Router):
                                                   "/v1/chat/completions, /v1/completions, /v1/responses "
                                                   "and /v1/messages"}})
 
+        def _tenvor(self, what: str, req) -> None:
+            """Tenvor Blackwell Engine session routes (engine --tenvor-session on): forget, seal, match, state of the
+            one slot. 409 {"error":{"type":"busy"}} while a request runs; 400 when the engine is not in a session."""
+            svc = router.shown()
+            eng = getattr(svc, "engine", None) if svc is not None else None
+            if eng is None or not hasattr(eng, "tenvor_session") or not svc.loaded() or not eng.tenvor_session():
+                return self._json(400, {"error": {"type": "invalid_request_error",
+                                                  "message": "the engine is not running a Tenvor session"}})
+            try:
+                if what == "forget":
+                    return self._json(200, eng.tb_forget())
+                if what == "seal":
+                    return self._json(200, eng.tb_seal())
+                if what == "state":
+                    return self._json(200, eng.tb_state())
+                epoch = req.get("epoch") if isinstance(req, dict) else None
+                cand = req.get("request") if isinstance(req, dict) else None
+                if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0 or not isinstance(cand, dict):
+                    raise ValueError("match: {\"epoch\": <unsigned integer>, \"request\": <a chat completions body>}")
+                self.svc = svc
+                cand = dict(cand)
+                cand.pop("tenvor_reuse_epoch", None)
+                cand.pop("tenvor_reuse_boot", None)
+                ids = self._openai_prompt(cand)
+                return self._json(200, eng.tb_match(ids, epoch))
+            except TenvorBusy as e:
+                return self._json(409, {"error": {"type": "busy", "message": str(e)}})
+            except EngineDied as e:
+                return self._json(503, {"error": {"type": "server_error", "message": str(e)}})
+
+        def _openai_prompt(self, req):
+            """The prompt the chat route reads for this body, built by the same calls (the match route's candidate)."""
+            messages, tools, kw = openai_to_messages(req)
+            tools, force = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)
+            max_new = _checked_max_tokens(req, "max_completion_tokens", "max_tokens")
+            self.svc.load()
+            ids, _thinking, _max_new = self.svc.prepare(messages, tools, kw, max_new, force=force,
+                                                        image_access=self._image_access())
+            return ids
+
         def _openai(self, req):
+            epoch = req.pop("tenvor_reuse_epoch", None)      # Tenvor session: the seal epoch this request continues
+            if epoch is not None:
+                if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
+                    raise ValueError("tenvor_reuse_epoch: an unsigned integer")
+                eng = getattr(self.svc, "engine", None)
+                if epoch and not (hasattr(eng, "tenvor_session") and eng.tenvor_session()):
+                    raise ValueError("tenvor_reuse_epoch: the engine is not running a Tenvor session")
+            boot = req.pop("tenvor_reuse_boot", None)        # optional: the engine process the epoch was issued by
+            if epoch and boot is not None:
+                eng = self.svc.engine
+                if not isinstance(boot, str) or boot.lower() != eng.tenvor_boot():
+                    raise ValueError("tenvor_reuse_epoch: issued by another engine process (tenvor_reuse_boot)")
+            with TenvorRequest(epoch):
+                return self._openai_run(req)
+
+        def _openai_run(self, req):
             messages, tools, kw = openai_to_messages(req)
             tools, force = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)   # a bad choice is a 400 before streaming
             check_format(req.get("response_format"))

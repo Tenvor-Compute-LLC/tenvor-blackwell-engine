@@ -773,6 +773,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="file for persistent token counts (default: <config>.totals.json next to the config, and with several "
                          "models <config>.totals.<model>.json, the name lowercased with spaces dropped; "
                          "'none' disables)")
+    ap.add_argument("--no-monitor", action="store_true",
+                    help="keep no record of requests in memory (the /api/monitor page stays empty): a Tenvor Blackwell "
+                         "Engine node keeps nothing of a request once it has ended")
     ap.add_argument("--health-loading", choices=("200", "503"), default="200",
                     help="GET /health while a model loads (the start-up load, a swap, a wake): 200 (the default) answers 200 with "
                          "\"loaded\": false and the load's percent, as the web page reads; 503 answers 503 with the same fields "

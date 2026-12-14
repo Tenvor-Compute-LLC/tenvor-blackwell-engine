@@ -581,6 +581,9 @@ def main() -> int:
         fail(f"--max-payload-mib {a.max_payload_mib} must be at least 1")
     shared.max_payload = a.max_payload_mib << 20
     shared.health_loading_503 = a.health_loading == "503"
+    if getattr(a, "no_monitor", False):                 # Tenvor: no request text kept in memory
+        from serve import monitor as monitor_module
+        monitor_module.DISABLED = True
     if a.api_key_file:
         if a.api_key:
             print("[server] error: give --api-key or --api-key-file, not both", file=sys.stderr)

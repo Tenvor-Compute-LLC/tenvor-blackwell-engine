@@ -209,7 +209,47 @@ def relay_auto_flags(line: str) -> bool:
 # First words of the stdout lines the server reads (or knowingly ignores); any other line is the engine talking to
 # its log, such as a device-side trap message.
 PROTOCOL_LINES = (AUTO_FLAGS, "INFO ", "CONV ", "READY", "T ", "P ", "PP ", "PL ", "PT ", "RESUME ", "REUSED ", "DONE", "ERR",
-                  "PROMPT ", "PMATCH ", "BADM ", "BWAIT ", "BT ", "BP ", "BDONE ", "YIELDED ", "VRAM ", "TRACE ", "ENC ", "VIDEO ") + CONSOLE_LINES
+                  "PROMPT ", "PMATCH ", "BADM ", "BWAIT ", "BT ", "BP ", "BDONE ", "YIELDED ", "VRAM ", "TRACE ", "ENC ", "VIDEO ",
+                  "TBFORGOT", "TBSEALED", "TBMATCH", "TBSTATE") + CONSOLE_LINES
+
+
+# ---- Tenvor Blackwell Engine (engine flag --tenvor-session on). Added by Tenvor Compute LLC to its fork of Basalt
+# v0.7.3 (MIT). The engine reuses a request's state only on the keys below; an HTTP request's engine runs carry them as
+# follows: the first run `reuse=<epoch>` when the request named one (tenvor_reuse_epoch), else no key (the engine erases
+# the slot first); every later run of the same HTTP request `cont=1` (it continues the run just finished). The context
+# lives on the handler thread that runs the request (ThreadingHTTPServer: one thread per request) and is set and
+# cleared by the handler (TenvorRequest); a run outside any context carries no key, so it is cold.
+_TB_CTX = threading.local()
+
+
+class TenvorRequest:
+    """`with TenvorRequest(epoch):` around one HTTP request's generation (epoch 0 or None: cold)."""
+
+    def __init__(self, epoch):
+        self.epoch = int(epoch or 0)
+
+    def __enter__(self):
+        _TB_CTX.state = {"reuse": self.epoch, "runs": 0}
+        return self
+
+    def __exit__(self, *exc):
+        _TB_CTX.state = None
+        return False
+
+
+def tenvor_run_key() -> str:
+    """The Tenvor key of the engine run about to be sent (counts the run)."""
+    st = getattr(_TB_CTX, "state", None)
+    if st is None:
+        return ""
+    st["runs"] += 1
+    if st["runs"] == 1:
+        return f" reuse={st['reuse']}" if st["reuse"] > 0 else ""
+    return " cont=1"
+
+
+class TenvorBusy(Exception):
+    """A Tenvor session command while a request runs (409)."""
 
 
 def log_unparsed(line: str, log) -> None:
@@ -1576,7 +1616,8 @@ class ProcessEngine:
                 epoch = snap
 
         def gen_keys() -> str:      # a run that continues after tokens were generated tells the grammar where the prompt ends
-            return keys + (f" gprompt={n}" if out and " grammar=" in keys and " gprompt=" not in keys else "")
+            return keys + (f" gprompt={n}" if out and " grammar=" in keys and " gprompt=" not in keys else "") + \
+                self._tb_key()      # called once per engine run sent (Tenvor: reuse=E on the first, cont=1 after)
 
         def can_yield() -> bool:
             return not embeddings or self.info.get("prefill_yield_media") == 1
@@ -2068,7 +2109,12 @@ class ProcessEngine:
         that slot is busy and reuses it on a new conversation rather than taking an unowned slot.
         A prompt continues a slot's conversation only when it covers everything that slot holds: one that shares a
         head with a longer idle conversation saves a few tokens and would cost that conversation its K/V.
-        Read-only: `claim_slot` records the choice."""
+        Read-only: `claim_slot` records the choice.
+        Tenvor session: the engine alone decides reuse (by the request's keys), so neither the session id nor what a
+        slot holds takes any part: the first free slot (there is one)."""
+        if self.tenvor_session():
+            free = [b for b in self.slot_order if not self.slot_busy[b]]
+            return free[0] if free else None
         if pin_session and session is not None:
             if any(self.slot_busy[b] and self.slot_owner.get(b) == session for b in self.slot_order):
                 return None
@@ -2129,6 +2175,99 @@ class ProcessEngine:
             return [{"owner": self.slot_thread[b] if self.slot_busy[b] else None, "held": self.slot_held[b]}
                     for b in range(self.batch)]
 
+    # ---- Tenvor session (engine --tenvor-session on): erase, seal, match, state of the one slot
+    def tenvor_session(self) -> bool:
+        return bool((self.info or {}).get("tenvor_session"))
+
+    def tenvor_boot(self) -> str:
+        b = (self.info or {}).get("tb_boot")
+        return str(b).zfill(16) if b is not None else ""
+
+    def _tb_key(self) -> str:
+        return tenvor_run_key() if self.tenvor_session() else ""
+
+    TB_CTL_WAIT_S = 2.0
+
+    def _tb_command(self, command: str, until: str, timeout: float = 30.0) -> str:
+        """Send one Tenvor session command between requests and read its one answer line. TenvorBusy while a
+        request runs or waits; ValueError with the engine's refusal; EngineDied when the engine is gone."""
+        if not self.alive():
+            raise EngineDied("the engine is not running")
+        if not self.tenvor_session():
+            raise ValueError("the engine was not started with --tenvor-session on")
+        if not self.ctl.acquire(timeout=self.TB_CTL_WAIT_S):
+            raise TenvorBusy("a request holds the engine")
+        try:
+            with self.slot_cv:
+                busy = any(self.slot_busy) or self.waiting > 0 or getattr(self, "admitting", 0) > 0
+                if busy:
+                    raise TenvorBusy("a request runs or waits")
+                self.ctl_epoch += 1                    # what the slots held before this command is not known any more
+                for b in range(self.batch):
+                    self.slot_held[b] = 0
+                    self.slot_epoch[b] += 1
+                    self.slot_owner.pop(b, None)
+            born = self.gen
+            self._send(command)
+            line = self._drain_control(until, born=born)
+            if line is None:
+                raise EngineDied(f"the engine stopped unexpectedly (exit code {self.exit_code()})")
+            line = line.strip()
+            if line.startswith("ERR"):
+                msg = line[4:].strip()
+                if msg.endswith(": busy"):
+                    raise TenvorBusy(msg)
+                raise ValueError(msg or f"the engine refused {command.split()[0]}")
+            return line
+        finally:
+            self.ctl.release()
+
+    def tb_forget(self) -> dict:
+        t0 = time.monotonic()
+        f = self._tb_command("TBFORGET", "TBFORGOT").split()
+        out = {"forgets": int(f[1]), "tokens": int(f[2]), "checkpoints": int(f[3]), "zeroed_bytes": int(f[4]),
+               "ms": float(f[5]), "host_zeroed_bytes": int(f[6]) if len(f) > 6 else 0,
+               "server_ms": round((time.monotonic() - t0) * 1000.0, 3), "boot": self.tenvor_boot()}
+        return out
+
+    def tb_seal(self) -> dict:
+        line = self._tb_command("TBSEAL", "TBSEALED")
+        f = line.split(" ", 7)
+        if len(f) < 2 or f[1] == "0":
+            return {"epoch": 0, "prefix_tokens": [], "prompt_tokens": 0, "reused_tokens": 0, "checkpoint_bytes": 0,
+                    "state_bytes": 0, "boot": self.tenvor_boot()}
+        ids = [int(x) for x in f[7].split(",")] if len(f) > 7 and f[7] else []
+        out = {"epoch": int(f[1]), "prefix_tokens": ids, "prompt_tokens": int(f[3]), "reused_tokens": int(f[4]),
+               "checkpoint_bytes": int(f[5]), "state_bytes": int(f[6]), "boot": self.tenvor_boot()}
+        if len(ids) != int(f[2]):
+            raise EngineError(f"the engine's seal names {f[2]} tokens but lists {len(ids)}")
+        return out
+
+    def tb_match(self, ids, epoch: int) -> dict:
+        """Is the sealed prefix of `epoch` an exact token prefix of this candidate prompt (held, matched, freed)."""
+        if not self.tenvor_session():
+            raise ValueError("the engine was not started with --tenvor-session on")
+        handle, n = self._hold_prompt(ids, None)
+        try:
+            f = self._tb_command(f"TBMATCH {int(handle)} {int(epoch)}", "TBMATCH").split()
+        finally:
+            try:
+                self._send(f"PFREE {handle}")
+            except EngineDied:
+                pass
+        return {"epoch": int(f[2]), "prompt_tokens": int(f[3]), "reused_tokens": int(f[4]), "exact": f[5] == "1",
+                "boot": self.tenvor_boot()}
+
+    def tb_state(self) -> dict:
+        f = self._tb_command("TBSTATE", "TBSTATE").split()[1:]
+        out = {}
+        for kv in f:
+            k, _, v = kv.partition("=")
+            out[k] = v if k == "boot" else int(v)
+        out["sealed"] = bool(out.get("sealed"))
+        out["boot"] = self.tenvor_boot()
+        return out
+
     def generate(self, ids, max_new, sampling, cancel, embeddings=None, session=None, stop_soon=None,
                  pin_session=False):
         """Yield token ids, and None as a 10 s heartbeat while the engine is quiet. An early-leaving consumer or
@@ -2164,13 +2303,14 @@ class ProcessEngine:
         self.progress = None
         self._reset_read()
         self.prefill_tok_s_mean = None
-        head = f"GENI {int(max_new)}{self.sampling_keys(sampling or {})} {embeddings}" if embeddings else \
-            f"GEN {int(max_new)}{self.sampling_keys(sampling or {})}"
+        tbk = self._tb_key()
+        head = f"GENI {int(max_new)}{self.sampling_keys(sampling or {})}{tbk} {embeddings}" if embeddings else \
+            f"GEN {int(max_new)}{self.sampling_keys(sampling or {})}{tbk}"
         try:
             if text is not None:
                 body = text.text
                 clip = " clip=1" if text.clip else ""
-                self.proc.stdin.write(f"GENT {int(max_new)}{self.sampling_keys(sampling or {})}{clip} "
+                self.proc.stdin.write(f"GENT {int(max_new)}{self.sampling_keys(sampling or {})}{tbk}{clip} "
                                       f"{len(body.encode('utf-8'))}{text.header_words()}\n{body}")
             else:
                 self.proc.stdin.write(f"{head} {','.join(str(int(t)) for t in ids)}\n")
