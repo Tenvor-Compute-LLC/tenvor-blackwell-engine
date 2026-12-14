@@ -82,6 +82,23 @@ private:
     Pick lookup_over(int t, double rate, int lookup_k, int match) const;   // the lookup window, if it beats `rate` at t
     double drafter_tokens(const float* chance, int t) const;               // expected tokens of a drafter window of t
 
+public:
+    /// Tenvor (diagnostic, --draft-log): an FNV-1a hash of every learned field and the round count.
+    unsigned long long state_hash() const {
+        unsigned long long h = 1469598103934665603ULL;
+        const auto mix = [&h](const void* p, size_t n) {
+            const unsigned char* b = (const unsigned char*) p;
+            for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ULL; }
+        };
+        mix(&scale_, sizeof scale_); mix(base_.data(), sizeof base_); mix(base_n_.data(), sizeof base_n_);
+        mix(seen_.data(), sizeof seen_); mix(&round_, sizeof round_); mix(mtp_tok_.data(), sizeof mtp_tok_);
+        mix(mtp_n_.data(), sizeof mtp_n_); mix(ok_.data(), sizeof ok_); mix(bad_.data(), sizeof bad_);
+        mix(c_ok_.data(), sizeof c_ok_); mix(c_n_.data(), sizeof c_n_); mix(&max_t_, sizeof max_t_); mix(&timed_, sizeof timed_);
+        mix(shape_.data(), sizeof shape_);
+        return h;
+    }
+    long rounds() const { return round_; }
+private:
     int max_t_;
     double margin_;
     bool timed_;

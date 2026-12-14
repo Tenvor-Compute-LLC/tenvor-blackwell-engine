@@ -1398,7 +1398,9 @@ public:
         counts0_ = rt_.session().expert_counts();
         draft_log_ = basalt::core::diagnostics().draft_log.empty() ? nullptr : rt_.draft_log();
         if (draft_log_ != nullptr) {
-            std::fprintf(draft_log_, "R temp=%g S=%d\n", (double) req_temperature, max_window());
+            std::fprintf(draft_log_, "R temp=%g S=%d policy=%016llx/%ld bpolicy=%016llx/%ld\n", (double) req_temperature, max_window(),
+                         rt_.policy ? rt_.policy->state_hash() : 0ULL, rt_.policy ? rt_.policy->rounds() : -1L,
+                         rt_.bpolicy ? rt_.bpolicy->state_hash() : 0ULL, rt_.bpolicy ? rt_.bpolicy->rounds() : -1L);
             std::fflush(draft_log_);
         }
     }
