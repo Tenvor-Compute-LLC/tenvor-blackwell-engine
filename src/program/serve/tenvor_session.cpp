@@ -54,8 +54,6 @@ void Runtime::tb_init() {
 void Runtime::tb_issue_cont(bool ok) {
     tb_cont_token = 0;
     if (ok) do tb_cont_token = random_u64(); while (tb_cont_token == 0);
-    std::printf("INFO tb_cont=%016llx\n", (unsigned long long) tb_cont_token);
-    std::fflush(stdout);
 }
 
 void Runtime::tb_forget_body(bool between, int64_t* tokens, int64_t* checkpoints, uint64_t* host_zeroed) {

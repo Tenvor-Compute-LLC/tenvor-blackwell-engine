@@ -490,9 +490,11 @@ void Runtime::end_slot(int b, const char* fin) {
         }
         tb_issue_cont(ok);
     }
-    std::printf("BDONE %d %lld %s %.1f %lld %lld %lld %lld %lld %lld\n", b, (long long) sl.produced, fin, ms,
+    char tbc[32] = "";   // Tenvor session: the run's continuation token closes its own BDONE line
+    if (tb_session) std::snprintf(tbc, sizeof tbc, " tbc=%016llx", (unsigned long long) tb_cont_token);
+    std::printf("BDONE %d %lld %s %.1f %lld %lld %lld %lld %lld %lld%s\n", b, (long long) sl.produced, fin, ms,
                 (long long) sl.drafts_accepted, (long long) sl.drafts_offered, (long long) sl.windows,
-                (long long) lc.hits, (long long) lc.lookups, (long long) lc.offloaded);
+                (long long) lc.hits, (long long) lc.lookups, (long long) lc.offloaded, tbc);
     if (sl.decode_timing && sl.windows > 0) {
         const auto& timing = *sl.decode_timing;
         const auto adapt = slot_session(b).decode_adapt_stats();
