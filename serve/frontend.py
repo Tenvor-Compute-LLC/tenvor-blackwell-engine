@@ -580,13 +580,26 @@ _TOOL_ORDERS_LOCK = threading.Lock()
 _TOOL_ORDERS_MAX = 64
 
 
+TOOLS_AS_SENT = False   # Tenvor session (set by the engine's INFO tenvor_session): no request's tool order outlives it
+
+
+def tools_as_sent() -> None:
+    """Tenvor Blackwell Engine (added by Tenvor Compute LLC): tools render exactly as each request sends them and no
+    order is remembered, so nothing of one customer's tools reorders another's (and a customer's own next turn renders
+    the same whoever ran between)."""
+    global TOOLS_AS_SENT
+    TOOLS_AS_SENT = True
+    with _TOOL_ORDERS_LOCK:
+        _TOOL_ORDERS.clear()
+
+
 def stable_tool_order(tools: list[dict], name_of) -> list[dict]:
     """Put `tools` in the order their names were first seen, so a client that lists the same tools in another order
     keeps the prompt prefix (the template renders tools before the system prompt, so one swap re-reads the whole
     conversation). The closest remembered order that shares at least half the names decides: its tools keep its
     order and tools it lacks follow in the order sent, which moves the prefix back the least. A tool set with no such
     relative, a single tool, or duplicate names is left as sent. Based on Strata 1a62f6d."""
-    if len(tools) < 2:
+    if TOOLS_AS_SENT or len(tools) < 2:
         return tools
     names = [name_of(t) for t in tools]
     have = set(names)

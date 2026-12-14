@@ -216,7 +216,8 @@ PROTOCOL_LINES = (AUTO_FLAGS, "INFO ", "CONV ", "READY", "T ", "P ", "PP ", "PL 
 # ---- Tenvor Blackwell Engine (engine flag --tenvor-session on). Added by Tenvor Compute LLC to its fork of Basalt
 # v0.7.3 (MIT). The engine reuses a request's state only on the keys below; an HTTP request's engine runs carry them as
 # follows: the first run `reuse=<epoch>` when the request named one (tenvor_reuse_epoch), else no key (the engine erases
-# the slot first); every later run of the same HTTP request `cont=1` (it continues the run just finished). The context
+# the slot first); every later run of the same HTTP request `cont=<token>`, the continuation token the engine printed
+# (`INFO tb_cont=<hex>`) before the DONE or BDONE of the run just finished (none: no key, a cold re-read). The context
 # lives on the handler thread that runs the request (ThreadingHTTPServer: one thread per request) and is set and
 # cleared by the handler (TenvorRequest); a run outside any context carries no key, so it is cold.
 _TB_CTX = threading.local()
@@ -237,15 +238,17 @@ class TenvorRequest:
         return False
 
 
-def tenvor_run_key() -> str:
-    """The Tenvor key of the engine run about to be sent (counts the run)."""
+def tenvor_run_key(cont_token=None) -> str:
+    """The Tenvor key of the engine run about to be sent (counts the run); `cont_token` is the engine's last
+    `INFO tb_cont` value (an int when the hex had no letter, as INFO facts are read)."""
     st = getattr(_TB_CTX, "state", None)
     if st is None:
         return ""
     st["runs"] += 1
     if st["runs"] == 1:
         return f" reuse={st['reuse']}" if st["reuse"] > 0 else ""
-    return " cont=1"
+    tok = str(cont_token).zfill(16) if cont_token is not None else ""
+    return f" cont={tok}" if len(tok) == 16 and tok != "0" * 16 else ""
 
 
 class TenvorBusy(Exception):
@@ -570,6 +573,9 @@ class ProcessEngine:
         # an engine's own version (INFO engine=) beats the BUILD.json fallback
         if self.info.get("engine"):
             self.info["version"] = str(self.info["engine"])
+        if self.info.get("tenvor_session"):             # Tenvor: no request's tool order is remembered past it
+            from serve import frontend
+            frontend.tools_as_sent()
         self.ended = False                              # READY: alive from here
         # stdout is pumped on a thread so requests can wait with a timeout
         self.lines: queue.Queue = queue.Queue()
@@ -2185,7 +2191,7 @@ class ProcessEngine:
         return str(b).zfill(16) if b is not None else ""
 
     def _tb_key(self) -> str:
-        return tenvor_run_key() if self.tenvor_session() else ""
+        return tenvor_run_key((self.info or {}).get("tb_cont")) if self.tenvor_session() else ""
 
     TB_CTL_WAIT_S = 2.0
 

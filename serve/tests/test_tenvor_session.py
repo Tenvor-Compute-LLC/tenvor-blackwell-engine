@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-from serve import monitor as monitor_module
+from serve import frontend, monitor as monitor_module
 from serve.engine.process import ProcessEngine, TenvorRequest, tenvor_run_key
 from serve.frontend import ChatTemplate
 from serve.handler import serve
@@ -88,7 +88,7 @@ FAKE = _patch(FAKE, '''        if slot is not None:
         if reuse:
             s = TB['sealed']
             if s is None or reuse != TB['epoch'] or len(mine_ids) <= len(s) or mine_ids[:len(s)] != s:
-                print(f"ERR tb_reuse_refused epoch={TB['epoch']} sealed={1 if s else 0} held={len(s) if s else 0}", flush=True)
+                print("ERR tb_reuse_refused", flush=True)
                 continue
             tb_reused = len(s)
         TB['sealed'] = None
@@ -120,6 +120,7 @@ class TenvorSession(unittest.TestCase):
 
     def tearDown(self):
         monitor_module.DISABLED = False
+        frontend.TOOLS_AS_SENT = False   # module-wide: the other test modules run with the upstream order
         self.httpd.shutdown()
         self.httpd.server_close()
         self.engine.unload()
@@ -179,6 +180,7 @@ class TenvorSession(unittest.TestCase):
         code, out = self.post("/v1/chat/completions", {**follow, "tenvor_reuse_epoch": seal["epoch"]})
         self.assertEqual(code, 400, out)
         self.assertIn("tb_reuse_refused", json.dumps(out))
+        self.assertNotIn("epoch=", json.dumps(out))
 
     def test_a_stale_or_forged_epoch_and_a_wrong_boot_are_refused(self):
         self.post("/v1/chat/completions", self.body(["hello there"]))
@@ -242,13 +244,29 @@ class TenvorSession(unittest.TestCase):
     def test_run_keys_inside_and_outside_a_request(self):
         self.assertEqual(tenvor_run_key(), "")
         with TenvorRequest(41):
-            self.assertEqual(tenvor_run_key(), " reuse=41")
-            self.assertEqual(tenvor_run_key(), " cont=1")
-            self.assertEqual(tenvor_run_key(), " cont=1")
-        self.assertEqual(tenvor_run_key(), "")
+            self.assertEqual(tenvor_run_key("00ab00ab00ab00ab"), " reuse=41")
+            self.assertEqual(tenvor_run_key("00ab00ab00ab00ab"), " cont=00ab00ab00ab00ab")
+            self.assertEqual(tenvor_run_key(123456789012345), " cont=0123456789012345")   # INFO read it as an int
+            self.assertEqual(tenvor_run_key(0), "")                                    # no token: cold
+            self.assertEqual(tenvor_run_key(None), "")
+        self.assertEqual(tenvor_run_key("00ab00ab00ab00ab"), "")
         with TenvorRequest(None):
-            self.assertEqual(tenvor_run_key(), "")
-            self.assertEqual(tenvor_run_key(), " cont=1")
+            self.assertEqual(tenvor_run_key("00ab00ab00ab00ab"), "")
+            self.assertEqual(tenvor_run_key("00ab00ab00ab00ab"), " cont=00ab00ab00ab00ab")
+
+    def test_tools_render_as_sent_whatever_ran_before(self):
+        # finding 1: without the session an earlier request's tool order reorders a later one's
+        tool = lambda n: {"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": {}}}}
+        self.assertTrue(frontend.TOOLS_AS_SENT)
+        first = self.body(["use a tool"], tools=[tool("alpha"), tool("beta"), tool("gamma")])
+        second = self.body(["use a tool"], tools=[tool("gamma"), tool("beta"), tool("alpha")])
+        for b in (first, second):
+            code, out = self.post("/v1/chat/completions", b)
+            self.assertEqual(code, 200, out)
+        prompts = [json.loads(x) for x in Path(str(self.lines) + ".prompts").read_text().splitlines()]
+        pos = lambda p: [p.index(n) for n in ("gamma", "beta", "alpha")]
+        self.assertEqual(sorted(pos(prompts[1])), pos(prompts[1]), "the second request's tools were reordered")
+        self.assertEqual(frontend._TOOL_ORDERS, {})
 
     def test_pick_slot_ignores_sessions_and_held_prefixes(self):
         self.engine.slot_owner[0] = "someone-else"
