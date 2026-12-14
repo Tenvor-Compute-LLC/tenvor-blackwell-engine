@@ -624,6 +624,10 @@ private:
     /// guard 1: the K/V budget's plan was overridden by live free card memory (something else holds the card); in a
     /// session every later window and forget fails, so the process is replaced (never a silent change of the trade)
     mutable std::atomic<bool> tb_live_short_{false};
+    bool tb_probe_live() const {
+        if (tb_on_ && !tb_live_short_ && o.reproducible) (void) read_kv_vram_room(0, (int64_t) o.vram_reserve_mib << 20);
+        return tb_live_short_;
+    }
     uint64_t tb_forgets_seen_ = 0;
     std::string tb_start_refusal_;   ///< non-empty: the start is below the pinned plan, prepare() refuses
     int64_t tb_solo_windows_ = 0, tb_batch_windows_ = 0;   ///< the cache's live slots when the start placement was taken
