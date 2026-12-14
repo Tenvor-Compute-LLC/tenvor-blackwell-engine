@@ -2757,7 +2757,7 @@ def request_timings(prompt_tokens: int, generated: int, last: dict, *, windows: 
                if last.get("drafts_offered") is not None else {}),
             # Tenvor guard 1: this engine process saw live card memory below its pinned plan; the reply stands, the process
             # must be replaced before the next request (only present when true)
-            **({"tenvor_short": True} if _tb_short() else {})}
+            **({"tb_short": 1} if _tb_short() else {})}
 
 
 def _tb_short() -> bool:

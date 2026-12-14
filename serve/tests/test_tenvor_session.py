@@ -236,11 +236,11 @@ class TenvorSession(unittest.TestCase):
         from serve.service import request_timings
         p.TB_SHORT = False
         try:
-            self.assertNotIn("tenvor_short", request_timings(10, 2, {"prompt_ms": 1.0, "decode_ms": 1.0}))
+            self.assertNotIn("tb_short", request_timings(10, 2, {"prompt_ms": 1.0, "decode_ms": 1.0}))
             with TenvorRequest(0):
                 tenvor_note_done("DONE 4 300 1.0 2.0 stop 0 0 0 0 0 0 0 0.0 300 0 1 tbc=00ab00ab00ab00ab tb_short=1".split())
             self.assertTrue(p.TB_SHORT)
-            self.assertTrue(request_timings(10, 2, {"prompt_ms": 1.0, "decode_ms": 1.0})["tenvor_short"])
+            self.assertTrue(request_timings(10, 2, {"prompt_ms": 1.0, "decode_ms": 1.0})["tb_short"] == 1)
         finally:
             p.TB_SHORT = False
 
