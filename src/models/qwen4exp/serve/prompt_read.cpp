@@ -347,6 +347,19 @@ bool PromptRead::lend(int64_t tokens, std::string& e, int64_t chunk, int64_t hea
             basalt::prefill::Prefill::set_ring_depth(kFullRing);
         }
     }
+    // Tenvor session (review round 6, item c): the loan stays within the lend slots whose expert has a RAM copy (the
+    // cache's last ones still live), so a prompt never reads an expert through the pack's page cache, whose contents
+    // follow earlier customers' routing. The chunk shrinks to fit; the RAM copies' count is pinned.
+    static const bool tb_loan_cap = basalt::core::exp_flag("tb_loan_cap", 1) != 0;   // (0: the round 6 behaviour, to compare)
+    if (tb_loan_cap && rt_.tb_on_ && rt_.src.complement_ready() && !rt_.pf_parts.empty() && rt_.pf_parts[0].first >= 0) {
+        const int64_t ram = std::max<int64_t>(0, rt_.src.resident_lent_slots() - (rt_.xcache.full_slots() - rt_.xcache.slots()));
+        const int64_t lc = engine_local::biggest_chunk(cap, [&](int64_t t) { return rt_.part_slots(rt_.pf_parts[0], t) <= ram; });
+        if (lc <= 0) {
+            e = "tenvor-session: no prompt chunk fits the " + std::to_string(ram) + " RAM-backed lend slots";
+            return false;
+        }
+        cap = std::min(cap, lc);
+    }
     auto [want_full, head_tok] = serve_loans::one_card_chunks(tokens, cap, !beside_ && rt_.stages.empty(),
                                                            rt_.o.prefill_auto_fit);
     // a chunk the read must have: a split read's, or the one the read this continues had (if it fits)
