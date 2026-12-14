@@ -65,8 +65,12 @@ Flow Request::restore() {
     ids32 = std::vector<int32_t>(ids.begin(), ids.end());
     // Tenvor session: the request's keys alone decide whether anything is reused. Refused before anything moves: the
     // sealed prefix stays as it was (the caller erases it). Accepted: from here on nothing else is reusable.
-    if (runtime_.tb_session && runtime_.slot_session(0).tb_short()) {   // guard 1 fired in an earlier request: refused before
-        std::printf("ERR tb_short_refused\n");                       // anything moves (the process must be replaced)
+    // guard 1 fired: refused before anything moves (the process must be replaced), except a later run of the request that
+    // tripped it - its continuation token, as the run just finished printed it (a thinking budget's wrap-up) - which
+    // completes that request on live room and carries the mark again (review round 9)
+    const bool tb_own_cont = tb_cont != 0 && tb_reuse == 0 && tb_cont == runtime_.tb_cont_token;
+    if (runtime_.tb_session && !tb_own_cont && runtime_.slot_session(0).tb_short()) {
+        std::printf("ERR tb_short_refused\n");
         std::fflush(stdout);
         return Flow::next;
     }

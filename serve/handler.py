@@ -1138,6 +1138,8 @@ def make_handler(target: Service | Router):
                 # replace it (never a 200)
                 if "tb_forget_incomplete" in str(e):
                     return self._json(503, {"error": {"type": "server_error", "message": "tb_forget_incomplete"}})
+                if "tb_short_refused" in str(e):   # a seal of a process guard 1 marked: it must be replaced
+                    return self._json(503, {"error": {"type": "server_error", "message": "tb_short_refused"}})
                 raise
 
         def _openai_prompt(self, req):

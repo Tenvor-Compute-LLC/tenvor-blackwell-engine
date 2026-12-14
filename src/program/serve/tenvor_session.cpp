@@ -127,6 +127,8 @@ bool Runtime::tb_command(const std::string& line) {
     if (!tb_session) { answer(std::string("ERR ") + cmd + ": needs --tenvor-session"); return true; }
     if (tb_fault) { answer(std::string("ERR ") + cmd + ": tb_forget_incomplete"); return true; }
     if (batch_on()) { answer(std::string("ERR ") + cmd + ": busy"); return true; }
+    // guard 1 fired: nothing of this process is sealed for a later request (review round 9)
+    if (std::strcmp(cmd, "TBSEAL") == 0 && slot_session(0).tb_short()) { answer("ERR TBSEAL: tb_short_refused"); return true; }
     char head[256];
     tb_cont_token = 0;   // every TB command ends the last run's continuation token (TBSTATE and TBMATCH too)
     if (std::strcmp(cmd, "TBSTATE") == 0) {
