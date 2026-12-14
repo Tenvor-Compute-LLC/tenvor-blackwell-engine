@@ -104,7 +104,8 @@ ARG BASALT_MODELS
 ARG SOURCE_TREE
 ARG ENGINE_TREE
 ARG BRANCH_COMMIT
-LABEL org.opencontainers.image.title="tenvor-engine-b-runtime" \
+LABEL org.opencontainers.image.title="tenvor-blackwell" \
+      org.opencontainers.image.description="Tenvor Blackwell Engine: a modified Basalt v0.7.3 (MIT; see NOTICE)" \
       org.opencontainers.image.version="${BASALT_VERSION}" \
       org.opencontainers.image.source="https://github.com/jesdga95/basalt" \
       org.opencontainers.image.revision="${BASALT_COMMIT}" \
@@ -130,7 +131,7 @@ COPY --from=build /opt/engine/bin              /opt/engine/bin
 COPY --from=build /opt/engine/serve            /opt/engine/serve
 COPY --from=build /opt/engine/tools            /opt/engine/tools
 COPY --from=build /opt/engine/data             /opt/engine/data
-COPY --from=build /opt/engine/requirements.txt /opt/engine/LICENSE /opt/engine/THIRD_PARTY_LICENSES /opt/engine/
+COPY --from=build /opt/engine/requirements.txt /opt/engine/LICENSE /opt/engine/THIRD_PARTY_LICENSES /opt/engine/NOTICE /opt/engine/
 COPY --from=build /stage/usr/local/            /usr/local/
 
 RUN ldconfig \
@@ -142,7 +143,7 @@ RUN ldconfig \
     && test ! -e /usr/local/lib/libcuda.so && test ! -e /usr/local/lib/libcuda.so.1 \
     && ! find / -xdev \( -name 'libavcodec*' -o -name 'libnvidia-*' -o -name 'libcuda.so*' -o -name 'basalt-vision' \) | grep -q . \
     && mkdir -p /usr/local/share/licenses/engine-b \
-    && ln -s /opt/engine/LICENSE /opt/engine/THIRD_PARTY_LICENSES /usr/local/share/licenses/engine-b/ \
+    && ln -s /opt/engine/LICENSE /opt/engine/THIRD_PARTY_LICENSES /opt/engine/NOTICE /usr/local/share/licenses/engine-b/ \
     && useradd --system --no-create-home --home-dir /data bench \
     && install -d -o bench -g bench -m 0750 /data /models
 

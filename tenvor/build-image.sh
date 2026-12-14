@@ -48,7 +48,7 @@ cp tenvor/Containerfile.basalt-runtime "${ctx}/"
 podman image exists "${BUILD_BASE}" || podman pull "${BUILD_BASE}"
 podman image exists "${RUNTIME_BASE}" || podman pull "${RUNTIME_BASE}"
 
-tag="localhost/tenvor-engine-b-runtime:v0.7.3-${short}"
+tag="localhost/tenvor-blackwell:v0.7.3-${short}"
 {
   echo "branch commit ${branch_commit}"; echo "source tree ${source_tree}"; echo "engine tree ${engine_tree} (patched: ${patched})"
   echo "upstream ${UPSTREAM_COMMIT} tree ${UPSTREAM_TREE}"; echo "build base ${BUILD_BASE}"; echo "runtime base ${RUNTIME_BASE}"

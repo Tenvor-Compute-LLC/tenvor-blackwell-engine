@@ -1,0 +1,15 @@
+Tenvor Blackwell Engine (tenvor-blackwell)
+
+A modified version of Basalt v0.7.3 (https://github.com/jesdga95/basalt, commit
+fc721dec25adfb0ea7fb1dcbc2bd05c6508599af), Copyright (c) 2026 Jesús Gulfo, licensed under the MIT License (LICENSE).
+Third-party components keep their own licences (THIRD_PARTY_LICENSES). "Basalt" is the upstream project's name; this
+modified version is not Basalt and is not endorsed by its author.
+
+Changes by Tenvor Compute LLC (2026-12-14): a per-request session mode (--tenvor-session on) in which the engine reuses
+conversation state only when a request names the seal epoch it issued, erases its one slot on command (TBFORGET), keeps
+exactly one sealed prompt prefix (TBSEAL) and answers whether a candidate prompt continues it (TBMATCH); the server's
+/tenvor/v1/session routes, the tenvor_reuse_epoch request field and --no-monitor. Files changed: CMakeLists.txt,
+include/basalt/program/options.hpp, src/program/cli/arguments.cpp, src/program/cli/help.cpp,
+src/program/serve/{state.hpp,commands.cpp,session_engine.cpp,request.hpp,request_parse.cpp,request_restore.cpp,
+request_finish.cpp,batch_round.cpp}, src/program/serve/tenvor_session.cpp (new), serve/{engine/process.py,handler.py,
+monitor.py,server.py,config.py}, serve/tests/test_tenvor_session.py (new). No Apache-2.0 licensed file was changed.
