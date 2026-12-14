@@ -513,6 +513,14 @@ void Runtime::end_slot(int b, const char* fin) {
     sl.active = false;
     sl.gap_armed = false;   // the slot's next request starts its gaps afresh (its first window is never judged)
     sl.cached = !was_swapped && o.prompt_cache > 0;
+    if (tb_session) {   // Tenvor: a cancelled (or preempted) request leaves nothing a seal or a later run may take
+        const bool ok = !was_swapped && std::strcmp(fin, "cancel") != 0 && std::strcmp(fin, "error") != 0;
+        tb_cont_ok = ok;
+        if (!ok) {
+            tb_last_turn_at = -1;
+            tb_last_prefix.clear();
+        }
+    }
     if (!sl.cached) drop_slot(b);
     sl.idle_busy = busy_now();
     sl.guard.reset();

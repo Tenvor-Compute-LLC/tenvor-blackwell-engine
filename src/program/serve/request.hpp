@@ -60,6 +60,8 @@ protected:
     long long req_score{};
     int req_score_top{};
     int req_clip{};
+    uint64_t tb_reuse{};   ///< reuse=E (Tenvor session): continue the prefix TBSEAL kept as epoch E; 0: a cold request
+    bool tb_cont{};        ///< cont=1 (Tenvor session): a later run of the request whose run just finished
     int req_logprobs{};   // logprobs=K: a P line ahead of every sent pick, with the K likeliest tokens (-1: off)
     std::vector<float> req_bias{};
     std::string emb_path{};

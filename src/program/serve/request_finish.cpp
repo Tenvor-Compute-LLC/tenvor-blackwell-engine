@@ -57,6 +57,20 @@ Flow Request::complete() {
         runtime_.live_ok = runtime_.o.prompt_cache > 0;
     }
     runtime_.ckd_finish();
+    if (runtime_.tb_session) {   // Tenvor: what a TBSEAL after this request may keep (the first run of the request only)
+        const bool ok = !cancelled && kv_stop.empty() && !runtime_.ram_stop.load();
+        if (!ok) {
+            runtime_.tb_last_turn_at = -1;
+            runtime_.tb_last_prefix.clear();
+        } else if (!tb_cont) {
+            const int64_t turn_end = req_reply > 0 && req_reply < n ? req_reply : n;
+            runtime_.tb_last_turn_at = turn_at > resume ? turn_at : -1;
+            runtime_.tb_last_prompt_n = turn_end;
+            runtime_.tb_last_reused = resume;
+            runtime_.tb_last_prefix.assign(ids32.begin(), ids32.begin() + turn_end);
+        }
+        runtime_.tb_cont_ok = ok;   // a request that goes on in its batch slot: end_slot says it again at its end
+    }
     // A stopped read still owns the cells before its completed checkpoints. Rewind its running state before its
     // slot keeps them, rather than holding those checkpoints with an invalid live conversation (which no park moves out).
     if (cancelled && yielded_at < 0 && runtime_.o.prompt_cache > 0) {

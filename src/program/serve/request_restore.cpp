@@ -63,6 +63,42 @@ Flow Request::restore() {
     // The conversation cache's keys are int32: one narrow view per request, so a parked entry or a checkpoint
     // is matched by one bulk compare over the slice instead of a per-token scan.
     ids32 = std::vector<int32_t>(ids.begin(), ids.end());
+    // Tenvor session: the request's keys alone decide whether anything is reused. Refused before anything moves: the
+    // sealed prefix stays as it was (the caller erases it). Accepted: from here on nothing else is reusable.
+    if (runtime_.tb_session) {
+        const char* refused = nullptr;
+        if (tb_reuse != 0 && tb_cont) refused = "tb_reuse_refused (reuse and cont together)";
+        else if (tb_cont) {
+            if (!runtime_.tb_cont_ok) refused = "tb_cont_refused";
+        } else if (tb_reuse != 0) {
+            bool held = false;
+            if (runtime_.tb_sealed && runtime_.tb_epoch == tb_reuse && n > runtime_.tb_sealed_n && runtime_.live.empty() &&
+                cvec_wanted() == runtime_.cvec_cached)
+                for (const ConvCheckpoint& c : runtime_.checks)
+                    if ((int64_t) c.ids.size() == runtime_.tb_sealed_n && c.imgs.empty() && runtime_.req_imgs.empty() &&
+                        basalt::core::conversation_ids_equal(c.ids.data(), c.ids.size(), ids32.data()))
+                        held = true;
+            if (!held) refused = "tb_reuse_refused";
+        }
+        if (refused != nullptr) {
+            runtime_.tb_cont_ok = false;
+            std::printf("ERR %s epoch=%llu sealed=%d held=%lld\n", refused, (unsigned long long) runtime_.tb_epoch,
+                        runtime_.tb_sealed ? 1 : 0, (long long) (runtime_.tb_sealed ? runtime_.tb_sealed_n : 0));
+            std::fflush(stdout);
+            return Flow::next;
+        }
+        if (!tb_cont && tb_reuse == 0) runtime_.tb_forget_body(false);   // a cold request: the slot is erased first
+        runtime_.tb_sealed = false;
+        runtime_.tb_cont_ok = false;
+        if (!tb_cont) {   // this run's own turn checkpoint is what a later TBSEAL may keep
+            runtime_.tb_last_turn_at = -1;
+            runtime_.tb_last_prompt_n = 0;
+            runtime_.tb_last_reused = 0;
+            runtime_.tb_last_prefix.clear();
+        }
+    }
+    // the sources a request may take: all of them upstream; in a Tenvor session only the run this one continues
+    const bool tb_free = !runtime_.tb_session || tb_cont;
     r0 = Clock::now();
     want_cvec = cvec_wanted();
     if (!restore_begin()) {
@@ -144,8 +180,11 @@ Flow Request::restore() {
     from_live = false;
     // the slot this request reads into: its own conversation is `live` already
     own_slot = in_slot ? slot_b : runtime_.slot0_solo() ? 0 : -1;
-    if (runtime_.o.prompt_cache > 0 && want_cvec == runtime_.cvec_cached) respell_prompt();
-    if (runtime_.o.prompt_cache > 0 && want_cvec == runtime_.cvec_cached) {
+    if (tb_free && runtime_.o.prompt_cache > 0 && want_cvec == runtime_.cvec_cached && !runtime_.tb_session) respell_prompt();
+    if (runtime_.tb_session && tb_reuse != 0) {   // exactly the sealed prefix, through its checkpoint (mounted below)
+        resume = runtime_.tb_sealed_n;
+        from_live = false;
+    } else if (tb_free && runtime_.o.prompt_cache > 0 && want_cvec == runtime_.cvec_cached) {
         if (runtime_.live_ok && starts_with(runtime_.live, runtime_.live_imgs)) { resume = (int64_t) runtime_.live.size(); from_live = true; }
         for (const ConvCheckpoint& c : runtime_.checks)
             if ((int64_t) c.ids.size() > resume && starts_with(c.ids, c.imgs)) {
@@ -168,7 +207,7 @@ Flow Request::restore() {
         return starts_with(ids, imgs) && runtime_.slot_copy_possible(slot, (int64_t) ids.size());
     };
     SlotStart<ConvCheckpoint> from;
-    if (runtime_.o.prompt_cache > 0 && runtime_.slots_copy_checkpoints()) {
+    if (!runtime_.tb_session && runtime_.o.prompt_cache > 0 && runtime_.slots_copy_checkpoints()) {
         from = slot_start(runtime_.bs, own_slot, want_cvec, resume, runtime_.slots_share_cells() && !in_slot, eligible);
         // The solo session's chain is slot 0's conversation, a source for requests in another slot.
         if (in_slot && runtime_.slot0_solo() && solo_book.cvec == want_cvec)
@@ -178,13 +217,13 @@ Flow Request::restore() {
     slot_tokens = from.tokens;
     slot_ck = from.at;
     slot_chain = from.chain;
-    parked = runtime_.conversations->best(ids32, runtime_.req_imgs, want_cvec);
+    parked = runtime_.tb_session ? decltype(parked){} : runtime_.conversations->best(ids32, runtime_.req_imgs, want_cvec);
 
     in_tokens = parked.tokens;   // where the incoming image continues: the RAM tier's match or the disk's
     in_live = parked.live;
     // the disk tier, when it holds a longer start than every other source: read back cut at its match, after the
     // RAM guard's wait below (the read takes RAM)
-    on_disk = runtime_.disk.enabled() ? runtime_.disk.best(ids32.data(), ids32.size(), runtime_.req_imgs, want_cvec)
+    on_disk = !runtime_.tb_session && runtime_.disk.enabled() ? runtime_.disk.best(ids32.data(), ids32.size(), runtime_.req_imgs, want_cvec)
                        : basalt::core::ConversationStore::Match{};
     from_disk = on_disk.tokens > std::max({resume, slot_tokens, parked.tokens});
     incoming_lent = false;
