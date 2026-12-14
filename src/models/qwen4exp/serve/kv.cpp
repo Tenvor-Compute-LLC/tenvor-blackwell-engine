@@ -895,9 +895,13 @@ void Engine::tb_snapshot_residency() {
     tb_live0_ = xcache.slots();
     tb_mapped0_ = xcache.segmented() ? xcache.mapped_bytes() : 0;
     int64_t held = 0;
-    for (int32_t v : tb_res0_) held += v >= 0;
-    basalt::log::info("basalt serve", "tenvor-session: start placement taken: %lld of %zu experts on the card, %lld live slots",
-                      (long long) held, tb_res0_.size(), (long long) xcache.slots());
+    unsigned long long h = 1469598103934665603ULL;   // FNV-1a of the table: which expert sits in which slot
+    for (int32_t v : tb_res0_) {
+        held += v >= 0;
+        for (int k = 0; k < 4; ++k) { h ^= (unsigned long long) (((uint32_t) v >> (8 * k)) & 0xffu); h *= 1099511628211ULL; }
+    }
+    basalt::log::info("basalt serve", "tenvor-session: start placement taken: %lld of %zu experts on the card, %lld live slots, table %016llx",
+                      (long long) held, tb_res0_.size(), (long long) xcache.slots(), h);
 }
 
 static int64_t tb_peak_rss_mib() {
