@@ -161,6 +161,12 @@ struct CommonOptions {
     /// again).  One is the GDN recurrence of the 36 layers, the QSA indexer tails and the PLE history (~118 MB of host
     /// RAM); the KV cache itself is positional and stays where it is.
     int prompt_cache = 6;
+    /// --tenvor-session on (Tenvor Blackwell Engine): one slot whose state is reused ONLY when a request names the seal
+    /// epoch the engine issued for it (`reuse=E`), or continues the run just finished of the same request (`cont=1`);
+    /// every other request first erases the slot.  TBFORGET / TBSEAL / TBMATCH / TBSTATE between requests.  The start
+    /// is refused unless the shape is the pinned one (one slot, --prompt-cache 1, --prompt-cache-root 0, no RAM or disk
+    /// conversation tier, no vision, no trace ring).  Off: the engine behaves as upstream.
+    bool tenvor_session = false;
     /// --serve: the page-locked RAM, in MiB, the checkpoints of every chain share (the solo session's and every batch
     /// slot's).  Held from the start; when the chains hold more than it fits, the least recently used checkpoint leaves.
     int64_t checkpoint_pool_mib = 4096;

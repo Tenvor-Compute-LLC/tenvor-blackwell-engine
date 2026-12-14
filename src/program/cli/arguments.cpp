@@ -10,6 +10,7 @@
 #include "basalt/program/options.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -234,6 +235,11 @@ std::optional<int> parse_options(int argc, char** argv, CommonOptions& o, const 
             o.conversation_cache_eviction = v == "lru" ? CommonOptions::ConversationEviction::Lru
                                                        : CommonOptions::ConversationEviction::Value;
         }
+        else if (a == "--tenvor-session") {
+            const std::string v = next("--tenvor-session");
+            if (v != "on" && v != "off") { basalt::log::error("basalt", "--tenvor-session: on or off"); return 2; }
+            o.tenvor_session = v == "on";
+        }
         else if (a == "--prompt-cache-root") o.prompt_cache_root = std::max(0LL, std::atoll(next("--prompt-cache-root")));
         else if (a == "--stall-seconds") o.stall_seconds = std::atoi(next("--stall-seconds"));
         else if (a == "--turn-token") { o.turn_token = std::atoll(next("--turn-token")); o.turn_token_given = true; }
@@ -286,6 +292,22 @@ std::optional<int> parse_options(int argc, char** argv, CommonOptions& o, const 
     if (o.stall_seconds < 0) {
         basalt::log::error("basalt", "--stall-seconds %d: a count of seconds, 0 = never", o.stall_seconds);
         return 2;
+    }
+    if (o.tenvor_session) {   // the one shape the per-request reuse rule is written for (Tenvor Blackwell Engine)
+        const char* why = nullptr;
+        if (!o.serve) why = "it is a --serve setting";
+        else if (o.max_running > 1 || o.batch != 1) why = "one slot only (--max-running 1)";
+        else if (o.prompt_cache != 1) why = "--prompt-cache 1 only (the turn checkpoint a seal keeps)";
+        else if (o.prompt_cache_root != 0) why = "--prompt-cache-root 0 only";
+        else if (o.conversation_cache_mib != 0 || o.conversation_cache_disk_mib != 0) why = "no RAM or disk conversation tier";
+        else if (o.vision) why = "no vision";
+        else if (basalt::core::diagnostics().trace_ring_s > 0) why = "no trace ring";
+        if (why != nullptr) {
+            std::printf("ERR tenvor-session: %s\n", why);
+            std::fflush(stdout);
+            basalt::log::error("basalt", "--tenvor-session on: %s", why);
+            return 2;
+        }
     }
     if (!o.kv_pool && o.batch <= 1) {
         basalt::log::error("basalt", "--kv-pool off takes --max-running 2 or more; with one slot leave it out (the default pool "

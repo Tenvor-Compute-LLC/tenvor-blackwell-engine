@@ -63,6 +63,8 @@ void usage() {
                  "  --mtp-window N       the drafter attends to the last N cells (default 32768; 0 = every cell)\n"
                  "  --stop-eos           stop when the model emits an end-of-turn token\n"
                  "  --eos-ids LIST       the end-of-turn token ids for --stop-eos (default the pack's); implies it\n"
+                 "  --tenvor-session on|off  --serve (Tenvor Blackwell Engine): reuse only on a request's reuse=<epoch>\n"
+                 "                       of a TBSEAL; every other request erases the slot first (default off)\n"
                  "  --prompt-cache-root N  --serve: checkpoint a prompt's first turn boundary when it is at least N tokens\n"
                  "                       long (default 2048, 0 = never)\n"
                  "  --stall-seconds N    --serve: end the engine when a request's heartbeat stops for N s and restart it,\n"
