@@ -881,3 +881,46 @@ bool Engine::kv_release_side(const KvSide& sd, basalt::core::SessionState& s, in
 }
 
 }  // namespace basalt::models::qwen4exp::serve
+
+// ---- Tenvor Blackwell Engine (added by Tenvor Compute LLC): the start's placement, kept and put back on a forget. A
+// prompt's loan of cache slots and their refill leave behind experts the prompt routed to, so the next customer's
+// experts ran from VRAM or over PCIe/CPU according to the previous customer's text (draft acceptance and speed followed
+// it). Every slot gets back the expert the start put there; an expert the start held but RAM cannot supply now stays
+// out, and so does whatever else a slot holds.
+void Engine::tb_snapshot_residency() { tb_res0_ = host_res; }
+
+bool Engine::tb_restore_residency(std::string& e) {
+    if (tb_res0_.empty() || tb_res0_.size() != host_res.size()) return true;
+    if (!cache_regrow(e)) return false;   // the K/V's loan of the cache's tail back first
+    if (!pipe_land(e)) return false;
+    basalt::core::ExpertCache& xc = xcache;
+    const int64_t live = xc.slots();
+    const auto& lay = basalt::kernels::cpu::expert_layout();
+    std::string ferr;
+    int64_t moved = 0, missing = 0;
+    for (size_t j = 0; j < host_res.size(); ++j)   // nothing is resident unless it is where the start put it
+        if (host_res[j] >= 0 && host_res[j] != tb_res0_[j]) host_res[j] = basalt::core::kNotResident;
+    for (size_t j = 0; j < tb_res0_.size(); ++j) {
+        const int32_t slot = tb_res0_[j];
+        if (slot < 0 || host_res[j] == slot) continue;
+        const int64_t layer = (int64_t) j / g.n_expert, ex = (int64_t) j % g.n_expert;
+        const uint8_t* b = slot < live ? srcp->blob(layer, ex) : nullptr;
+        if (b == nullptr) { ++missing; continue; }
+        if (!xc.fill_slot_queued(slot, b, ferr, (int64_t) lay.blob_size(layer, ex))) {
+            e = "tenvor-session: restoring the expert cache failed: " + ferr;
+            return false;
+        }
+        host_res[j] = slot;
+        ++moved;
+    }
+    if (!xc.sync_queued(ferr)) { e = "tenvor-session: " + ferr; return false; }
+    {
+        const basalt::core::OnDevice on0(home_dev());
+        res_upload();
+        relend();
+    }
+    if (moved > 0 || missing > 0)
+        basalt::log::info("basalt serve", "tenvor-session: expert cache back to the start's placement (%lld refilled, %lld unavailable)",
+                          (long long) moved, (long long) missing);
+    return true;   // an unavailable expert stays out (logged); the card run counts them
+}

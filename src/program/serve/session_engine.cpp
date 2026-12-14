@@ -1315,12 +1315,12 @@ public:
     // policies, which learn from every round (its drafts' outcomes and, timed, its cost): back to what a freshly started
     // process has, so the next request's windows (and with them its numerics) do not follow the previous customer's
     std::tuple<int, bool, double> policy_start_{};
-    bool tb_forget_engine() override {
+    bool tb_forget_engine(bool between) override {
         if (lookup_on()) sfx.emplace(std::max(1, o.suffix_draft), 64, (size_t) o.max_context + 4096);   // a new table
         const auto [max_t, timed, off_card] = policy_start_;
         policy.emplace(max_t, 0.03, timed, off_card);
         bpolicy.emplace(max_t, 0.03, timed, off_card);
-        const basalt::model::Result r = session().forget_draft_context();
+        const basalt::model::Result r = session().forget_draft_context(between);
         if (!r.ok()) basalt::log::error("basalt serve", "tenvor-session: forget incomplete: %s", r.message.c_str());
         return r.ok();
     }

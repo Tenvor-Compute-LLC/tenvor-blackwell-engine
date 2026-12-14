@@ -309,6 +309,7 @@ basalt::model::Result Session::prepare() {
     if (b_ == 0) {
         e_.init_repro_kv_budget();
         e_.state_kv_ceiling();
+        e_.tb_snapshot_residency();
     }
     return {};
 }

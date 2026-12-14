@@ -613,6 +613,11 @@ private:
     /// the INFO facts carry for the server's KV line.
     void state_kv_ceiling();
     bool cache_regrow(std::string& e);
+    /// Tenvor session: the expert cache's placement as the start left it (taken when the first slot is prepared), and its
+    /// restore on a forget, so where an expert is computed never follows an earlier customer's prompts (review round 3).
+    std::vector<int32_t> tb_res0_;
+    void tb_snapshot_residency();
+    bool tb_restore_residency(std::string& e);
     bool peer_take(const std::vector<int32_t>& off, std::string& e);
     void peer_due_lent(std::vector<std::pair<int32_t, int32_t>>& lent);
     bool peer_due_apply(std::string& e);

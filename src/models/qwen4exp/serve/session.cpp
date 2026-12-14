@@ -622,10 +622,13 @@ Result Session::restore_cells_read(const std::vector<basalt::core::ConversationK
 // Tenvor session (added by Tenvor Compute LLC): the block drafter's vocabulary context rows are process-wide and filled by
 // every prompt and anchor; a forget returns them to none. The MTP and DMTP drafters keep context rows of their own and are
 // refused here (the session's pinned configuration runs dflash2 or no drafter).
-Result Session::forget_draft_context() {
+Result Session::forget_draft_context(bool between) {
     std::string err;
     if (e_.dm_on || e_.mtp_on) return {Status::Error, "tenvor-session: only the dflash2 drafter's context can be forgotten"};
     if (e_.df_on && !e_.dflash2.forget_context(err)) return {Status::Error, err};
+    // the start's placement back between requests (TBFORGET); inside a cold request its admission has already backed the
+    // cells the cache regrow would read as room, so the placement is restored by the forget that precedes every job
+    if (between && !e_.tb_restore_residency(err)) return {Status::Error, err};
     return {};
 }
 

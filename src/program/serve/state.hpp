@@ -405,7 +405,7 @@ public:
     /// A new continuation token (ok) or none (!ok); the run's DONE or BDONE says it.
     void tb_issue_cont(bool ok);
     /// What a model keeps beside the conversation that a forget must also drop (the solo suffix drafter): SessionRuntime.
-    virtual bool tb_forget_engine() { return true; }
+    virtual bool tb_forget_engine(bool between) { (void) between; return true; }
     /// A forget that did not complete (a drafter's context): every later request and TB command is refused, so the
     /// caller replaces the process.
     bool tb_fault = false;
