@@ -6,6 +6,10 @@
 #include "engine.hpp"
 
 #include <deque>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <cstdio>
 #include <optional>
 #include <thread>
 
@@ -886,23 +890,58 @@ bool Engine::kv_release_side(const KvSide& sd, basalt::core::SessionState& s, in
 // experts ran from VRAM or over PCIe/CPU according to the previous customer's text (draft acceptance and speed followed
 // it). Every slot gets back the expert the start put there; an expert the start held but RAM cannot supply now stays
 // out, and so does whatever else a slot holds.
-void Engine::tb_snapshot_residency() { tb_res0_ = host_res; }
+void Engine::tb_snapshot_residency() {
+    tb_res0_ = host_res;
+    int64_t held = 0;
+    for (int32_t v : tb_res0_) held += v >= 0;
+    basalt::log::info("basalt serve", "tenvor-session: start placement taken: %lld of %zu experts on the card, %lld live slots",
+                      (long long) held, tb_res0_.size(), (long long) xcache.slots());
+}
 
+static int64_t tb_peak_rss_mib() {
+    FILE* f = std::fopen("/proc/self/status", "r");
+    if (f == nullptr) return -1;
+    char line[256];
+    long long kb = -1;
+    while (std::fgets(line, sizeof line, f) != nullptr)
+        if (std::strncmp(line, "VmHWM:", 6) == 0) { kb = std::atoll(line + 6); break; }
+    std::fclose(f);
+    return kb < 0 ? -1 : kb / 1024;
+}
+
+// One line on every call. An error when the placement afterwards is not the start's: the forget has then not restored
+// the process, and its caller must replace it.
 bool Engine::tb_restore_residency(std::string& e) {
-    if (tb_res0_.empty() || tb_res0_.size() != host_res.size()) return true;
-    if (!cache_regrow(e)) return false;   // the K/V's loan of the cache's tail back first
-    if (!pipe_land(e)) return false;
+    const auto t0 = std::chrono::steady_clock::now();
+    int64_t moved = 0, from_pack = 0, missing = 0, displaced = 0, in_place = 0, wrong_after = 0;
+    const auto note = [&](const char* how) {
+        basalt::log::info("basalt serve",
+                          "tenvor-session restore: %s; %lld in place, %lld displaced cleared, %lld refilled (%lld from the pack), "
+                          "%lld unavailable, %lld off the start's placement after, %lld live of %lld slots, %.1f ms, peak RSS %lld MiB",
+                          how, (long long) in_place, (long long) displaced, (long long) moved, (long long) from_pack,
+                          (long long) missing, (long long) wrong_after, (long long) xcache.slots(), (long long) xcache.full_slots(),
+                          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
+                          (long long) tb_peak_rss_mib());
+    };
+    if (host_res.empty() && tb_res0_.empty()) { note("no expert cache"); return true; }
+    if (tb_res0_.size() != host_res.size()) {
+        note("no start placement taken");
+        e = "tenvor-session: no start placement to restore";
+        return false;
+    }
+    if (!cache_regrow(e)) { note("the cache regrow failed"); return false; }   // the K/V's loan of the cache's tail back first
+    if (!pipe_land(e)) { note("the pipe did not land"); return false; }
     basalt::core::ExpertCache& xc = xcache;
     const int64_t live = xc.slots();
     const auto& lay = basalt::kernels::cpu::expert_layout();
     std::string ferr;
-    int64_t moved = 0, missing = 0;
     std::deque<std::vector<uint8_t>> staged;   // blobs read from the pack, alive until the queued copies have landed
     for (size_t j = 0; j < host_res.size(); ++j)   // nothing is resident unless it is where the start put it
-        if (host_res[j] >= 0 && host_res[j] != tb_res0_[j]) host_res[j] = basalt::core::kNotResident;
+        if (host_res[j] >= 0 && host_res[j] != tb_res0_[j]) { host_res[j] = basalt::core::kNotResident; ++displaced; }
     for (size_t j = 0; j < tb_res0_.size(); ++j) {
         const int32_t slot = tb_res0_[j];
-        if (slot < 0 || host_res[j] == slot) continue;
+        if (slot < 0) continue;
+        if (host_res[j] == slot) { ++in_place; continue; }
         const int64_t layer = (int64_t) j / g.n_expert, ex = (int64_t) j % g.n_expert;
         if (slot >= live) { ++missing; continue; }
         // the start's VRAM experts have no RAM copy (the complement holds the others): read from the pack when needed
@@ -912,24 +951,31 @@ bool Engine::tb_restore_residency(std::string& e) {
             staged.emplace_back((size_t) bytes);
             if (!srcp->copy_blob(layer, ex, staged.back().data())) { staged.pop_back(); ++missing; continue; }
             b = staged.back().data();
+            ++from_pack;
         }
         if (!xc.fill_slot_queued(slot, b, ferr, bytes)) {
             e = "tenvor-session: restoring the expert cache failed: " + ferr;
+            note("a refill failed");
             return false;
         }
         host_res[j] = slot;
         ++moved;
     }
-    if (!xc.sync_queued(ferr)) { e = "tenvor-session: " + ferr; return false; }
+    if (!xc.sync_queued(ferr)) { e = "tenvor-session: " + ferr; note("the refill did not land"); return false; }
+    staged.clear();
     {
         const basalt::core::OnDevice on0(home_dev());
         res_upload();
         relend();
     }
-    if (moved > 0 || missing > 0)
-        basalt::log::info("basalt serve", "tenvor-session: expert cache back to the start's placement (%lld refilled, %lld unavailable)",
-                          (long long) moved, (long long) missing);
-    return true;   // an unavailable expert stays out (logged); the card run counts them
+    for (size_t j = 0; j < host_res.size(); ++j) wrong_after += host_res[j] != tb_res0_[j];
+    if (missing > 0 || wrong_after > 0) {
+        note("NOT restored");
+        e = "tenvor-session: the expert placement after the forget is not the start's";
+        return false;
+    }
+    note("restored");
+    return true;
 }
 
 }  // namespace basalt::models::qwen4exp::serve

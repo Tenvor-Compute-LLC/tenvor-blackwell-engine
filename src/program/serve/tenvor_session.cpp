@@ -142,6 +142,8 @@ bool Runtime::tb_command(const std::string& line) {
         int64_t tokens = 0, cks = 0;
         uint64_t zeroed = 0;
         tb_forget_body(true, &tokens, &cks, &zeroed);
+        // a forget whose engine part did not complete is no forget: the caller must replace the process
+        if (tb_fault) { answer("ERR TBFORGET: tb_forget_incomplete"); return true; }
         const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
         // <forgets> <tokens> <checkpoints> <zeroed card bytes: 0, the cells are returned and unreachable, not cleared>
         // <ms> <host checkpoint bytes zeroed>
@@ -199,7 +201,7 @@ bool Runtime::tb_command(const std::string& line) {
     }
     if (from == nullptr) {
         tb_forget_body(true);
-        answer("TBSEALED 0");
+        answer(tb_fault ? "ERR TBSEAL: tb_forget_incomplete" : "TBSEALED 0");
         return true;
     }
     ConvCheckpoint keep = std::move((*from)[at]);

@@ -52,7 +52,9 @@ FAKE = _patch(FAKE, '''    if line.startswith("PMATCH "):''', '''    if line.sta
         if active:
             print("ERR " + line.split()[0] + ": busy", flush=True)
             continue
-        if line == "TBFORGET":
+        if line in ("TBFORGET", "TBSEAL") and tlog and os.path.exists(tlog + ".fault"):
+            print("ERR " + line + ": tb_forget_incomplete", flush=True)
+        elif line == "TBFORGET":
             TB.update(sealed=None, last=None, forgets=TB['forgets'] + 1)
             print(f"TBFORGOT {TB['forgets']} 12 1 0 0.010 4096", flush=True)
         elif line == "TBSEAL":
@@ -215,6 +217,18 @@ class TenvorSession(unittest.TestCase):
         with urllib.request.urlopen(self.base + "/tenvor/v1/session", timeout=10) as r:
             st = json.loads(r.read().decode())
         self.assertEqual((st["sealed"], st["held"], st["forgets"]), (False, 0, 1))
+
+    def test_an_incomplete_forget_or_empty_seal_is_never_a_success(self):
+        # the engine's forget did not complete (ERR <cmd>: tb_forget_incomplete): the route answers 503, which the bridge
+        # takes as a forget not confirmed (it replaces the process tree); never 200 TBFORGOT / TBSEALED 0
+        self.post("/v1/chat/completions", self.body(["hello there"]))
+        Path(str(self.lines) + ".fault").write_text("1")
+        code, f = self.post("/tenvor/v1/session/forget", {})
+        self.assertEqual(code, 503, f)
+        self.assertEqual(f["error"]["message"], "tb_forget_incomplete")
+        code, f = self.post("/tenvor/v1/session/seal", {})
+        self.assertEqual(code, 503, f)
+        self.assertEqual(f["error"]["message"], "tb_forget_incomplete")
 
     def test_session_commands_answer_409_while_a_request_runs(self):
         done = threading.Event()

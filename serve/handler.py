@@ -1133,6 +1133,12 @@ def make_handler(target: Service | Router):
                 return self._json(409, {"error": {"type": "busy", "message": str(e)}})
             except EngineDied as e:
                 return self._json(503, {"error": {"type": "server_error", "message": str(e)}})
+            except ValueError as e:
+                # a forget the engine could not complete: the process is not clean and refuses all work; its caller must
+                # replace it (never a 200)
+                if "tb_forget_incomplete" in str(e):
+                    return self._json(503, {"error": {"type": "server_error", "message": "tb_forget_incomplete"}})
+                raise
 
         def _openai_prompt(self, req):
             """The prompt the chat route reads for this body, built by the same calls (the match route's candidate)."""
