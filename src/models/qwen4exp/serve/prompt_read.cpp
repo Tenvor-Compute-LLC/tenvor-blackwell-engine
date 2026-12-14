@@ -285,7 +285,7 @@ uint64_t Engine::read_room_wanted(int64_t tokens) {
     const basalt::core::OnDevice on(p.dev);
     const int64_t want = serve_loans::one_card_chunks(tokens, read_cap(), true, o.prefill_auto_fit).first;
     const uint64_t need = want > 0 ? basalt::prefill::Prefill::bytes_needed(g, *p.ses, want) : 0;
-    if (need == 0 || p.own_bytes >= need) return 0;
+    if (need == 0 || p.own_bytes >= need || tb_on_) return 0;   // a session always lends (no live-memory choice)
     size_t free_b = 0, total_b = 0;
     if (basalt::core::gpu_mem_info(&free_b, &total_b) != cudaSuccess) {
         (void) cudaGetLastError();
@@ -407,7 +407,8 @@ bool PromptRead::lend(int64_t tokens, std::string& e, int64_t chunk, int64_t hea
                 void* ptr = nullptr;
                 mem_read = basalt::core::gpu_mem_info(&free_b, &total_b) == cudaSuccess;
                 if (!mem_read) (void) cudaGetLastError();   // a refused read of the free memory: this code's own error
-                const bool room = mem_read && own_buffers_fit((uint64_t) free_b, own_floor, need);
+                // a session never reads live card memory for this choice: the read always lends (review round 7)
+                const bool room = !rt_.tb_on_ && mem_read && own_buffers_fit((uint64_t) free_b, own_floor, need);
                 bool kept = false;
                 if (room) {
                     kept = cudaMalloc(&ptr, (size_t) need) == cudaSuccess;
