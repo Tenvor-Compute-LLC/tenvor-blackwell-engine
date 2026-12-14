@@ -880,8 +880,6 @@ bool Engine::kv_release_side(const KvSide& sd, basalt::core::SessionState& s, in
     return true;
 }
 
-}  // namespace basalt::models::qwen4exp::serve
-
 // ---- Tenvor Blackwell Engine (added by Tenvor Compute LLC): the start's placement, kept and put back on a forget. A
 // prompt's loan of cache slots and their refill leave behind experts the prompt routed to, so the next customer's
 // experts ran from VRAM or over PCIe/CPU according to the previous customer's text (draft acceptance and speed followed
@@ -924,3 +922,5 @@ bool Engine::tb_restore_residency(std::string& e) {
                           (long long) moved, (long long) missing);
     return true;   // an unavailable expert stays out (logged); the card run counts them
 }
+
+}  // namespace basalt::models::qwen4exp::serve
