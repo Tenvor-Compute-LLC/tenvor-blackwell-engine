@@ -123,7 +123,7 @@ LABEL org.opencontainers.image.title="tenvor-blackwell" \
 # python3 is what the venv's python points at (3.12 in both stages). Nothing else: no FFmpeg, no driver library.
 RUN apt-get update && apt-get install -y --no-install-recommends python3 \
     && rm -rf /var/lib/apt/lists/* \
-    && rm -f /var/log/dpkg.log /var/log/apt/history.log /var/log/apt/term.log /var/log/alternatives.log \
+    && rm -f /var/log/dpkg.log /var/log/apt/history.log /var/log/apt/term.log /var/log/apt/eipp.log.xz /var/log/alternatives.log \
              /var/cache/debconf/*-old /var/cache/ldconfig/aux-cache \
     && find /var/lib/dpkg -name '*-old' -delete
 
