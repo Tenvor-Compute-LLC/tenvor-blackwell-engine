@@ -120,6 +120,10 @@ struct Options : CommonOptions {
     /// missed experts read over PCIe, no CPU share), a window's on the CPU pool (the windows see no expert in VRAM), so
     /// placements that differ (a split and its reference on one card) compute the same rows
     bool diag_fixed_experts = false;
+    /// --tenvor-fixed-dispatch (Tenvor, with --diag-fixed-experts): the decode dispatch reads the same all-absent table
+    /// as the verify windows, so no expert's device ever follows the (load-dependent) residency. Every decode expert then
+    /// crosses PCIe: measured 27 to 33 tok/s on an RTX 5060 Ti (against 86 to 110 without it). Off: upstream's diag.
+    bool tenvor_fixed_dispatch = false;
     /// gpu-mode peer: the expert tier's cards after the main one (the first is `peer_device`; -1 and empty: none), from
     /// the run's cards (CommonOptions::gpus)
     int peer_device = -1;
