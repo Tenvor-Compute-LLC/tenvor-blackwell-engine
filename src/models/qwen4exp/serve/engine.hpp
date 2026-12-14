@@ -616,6 +616,7 @@ private:
     /// Tenvor session: the expert cache's placement as the start left it (taken when the first slot is prepared), and its
     /// restore on a forget, so where an expert is computed never follows an earlier customer's prompts (review round 3).
     std::vector<int32_t> tb_res0_;
+    int64_t tb_live0_ = 0, tb_mapped0_ = 0;   ///< the cache's live slots when the start placement was taken
     void tb_snapshot_residency();
     bool tb_restore_residency(std::string& e);
     bool peer_take(const std::vector<int32_t>& off, std::string& e);

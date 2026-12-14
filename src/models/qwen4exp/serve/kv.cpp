@@ -892,6 +892,8 @@ bool Engine::kv_release_side(const KvSide& sd, basalt::core::SessionState& s, in
 // out, and so does whatever else a slot holds.
 void Engine::tb_snapshot_residency() {
     tb_res0_ = host_res;
+    tb_live0_ = xcache.slots();
+    tb_mapped0_ = xcache.segmented() ? xcache.mapped_bytes() : 0;
     int64_t held = 0;
     for (int32_t v : tb_res0_) held += v >= 0;
     basalt::log::info("basalt serve", "tenvor-session: start placement taken: %lld of %zu experts on the card, %lld live slots",
@@ -932,9 +934,17 @@ bool Engine::tb_restore_residency(std::string& e) {
     if (!cache_regrow(e)) { note("the cache regrow failed"); return false; }   // the K/V's loan of the cache's tail back first
     if (!pipe_land(e)) { note("the pipe did not land"); return false; }
     basalt::core::ExpertCache& xc = xcache;
+    std::string ferr;
+    // the regrow asks the K/V budget for room and may leave the cache short of the start's slots (a loan's tail kept for
+    // K/V that a forget has already released): the start had them, so map them back directly; only the driver may refuse
+    if (xc.segmented() && xc.slots() < tb_live0_) {
+        std::string gerr;
+        if (!xc.grow(tb_mapped0_, gerr))
+            basalt::log::warn("basalt serve", "tenvor-session restore: the cache could not grow back to %lld slots: %s",
+                              (long long) tb_live0_, gerr.c_str());
+    }
     const int64_t live = xc.slots();
     const auto& lay = basalt::kernels::cpu::expert_layout();
-    std::string ferr;
     std::deque<std::vector<uint8_t>> staged;   // blobs read from the pack, alive until the queued copies have landed
     for (size_t j = 0; j < host_res.size(); ++j)   // nothing is resident unless it is where the start put it
         if (host_res[j] >= 0 && host_res[j] != tb_res0_[j]) { host_res[j] = basalt::core::kNotResident; ++displaced; }
