@@ -360,6 +360,9 @@ def debug_trace_words(debug: bool, known, margs: list[str]) -> list[str]:
 def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
     """The Service of one checked model, unloaded. With several models a numbered vision sidecar waits for its model's
     turn too."""
+    if flag_value(engine_args(cfg), "--tenvor-session") == "on":   # Tenvor: tools as sent from the start, first load too
+        from serve import frontend
+        frontend.tools_as_sent()
     from serve.engine import modelfile
     files = cfg.get("tokenizer")
     if files is None:                                   # the mock engine: a directory, or the byte tokenizer without one

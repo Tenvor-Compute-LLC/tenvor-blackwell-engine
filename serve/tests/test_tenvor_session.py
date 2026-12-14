@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from serve import frontend, monitor as monitor_module
-from serve.engine.process import ProcessEngine, TenvorRequest, tenvor_run_key
+from serve.engine.process import ProcessEngine, TenvorRequest, tenvor_note_done, tenvor_run_key
 from serve.frontend import ChatTemplate
 from serve.handler import serve
 from serve.service import Service
@@ -244,15 +244,35 @@ class TenvorSession(unittest.TestCase):
     def test_run_keys_inside_and_outside_a_request(self):
         self.assertEqual(tenvor_run_key(), "")
         with TenvorRequest(41):
-            self.assertEqual(tenvor_run_key("00ab00ab00ab00ab"), " reuse=41")
-            self.assertEqual(tenvor_run_key("00ab00ab00ab00ab"), " cont=00ab00ab00ab00ab")
-            self.assertEqual(tenvor_run_key(123456789012345), " cont=0123456789012345")   # INFO read it as an int
-            self.assertEqual(tenvor_run_key(0), "")                                    # no token: cold
-            self.assertEqual(tenvor_run_key(None), "")
-        self.assertEqual(tenvor_run_key("00ab00ab00ab00ab"), "")
-        with TenvorRequest(None):
-            self.assertEqual(tenvor_run_key("00ab00ab00ab00ab"), "")
-            self.assertEqual(tenvor_run_key("00ab00ab00ab00ab"), " cont=00ab00ab00ab00ab")
+            self.assertEqual(tenvor_run_key(), " reuse=41")
+            self.assertEqual(tenvor_run_key(), "")                              # no run of its own has ended: cold
+            tenvor_note_done("DONE 4 300 1.0 2.0 stop 0 0 0 0 0 0 0 0.0 300 0 1 tbc=00ab00ab00ab00ab".split())
+            self.assertEqual(tenvor_run_key(), " cont=00ab00ab00ab00ab")
+            self.assertEqual(tenvor_run_key(), "")                              # a token is used once
+            tenvor_note_done("BDONE 0 9 cancel 1.0 0 0 1 0 0 0 tbc=0000000000000000".split())
+            self.assertEqual(tenvor_run_key(), "")
+        tenvor_note_done("DONE 4 300 1.0 2.0 stop 0 0 0 tbc=00ab00ab00ab00ab".split())   # outside a request: ignored
+        self.assertEqual(tenvor_run_key(), "")
+
+    def test_interleaved_requests_each_keep_their_own_token(self):
+        # finding 4, server side: X's later run must never carry the token of Y's run, whatever order lines arrive in
+        got, step = {}, [threading.Event() for _ in range(4)]
+
+        def request(name, tok, wait_for, then):
+            with TenvorRequest(None):
+                tenvor_run_key()                                               # the request's first run
+                if wait_for is not None:
+                    step[wait_for].wait(5)
+                tenvor_note_done(f"BDONE 0 4 stop 1.0 0 0 1 0 0 0 tbc={tok}".split())
+                step[then].set()
+                step[then + 1 if then < 3 else then].wait(5)
+                got[name] = tenvor_run_key()                                   # its wrap-up run
+        x = threading.Thread(target=request, args=("x", "1111111111111111", None, 0))
+        y = threading.Thread(target=request, args=("y", "2222222222222222", 0, 2))
+        x.start(); y.start()
+        step[1].set(); step[3].set()
+        x.join(5); y.join(5)
+        self.assertEqual(got, {"x": " cont=1111111111111111", "y": " cont=2222222222222222"})
 
     def test_tools_render_as_sent_whatever_ran_before(self):
         # finding 1: without the session an earlier request's tool order reorders a later one's

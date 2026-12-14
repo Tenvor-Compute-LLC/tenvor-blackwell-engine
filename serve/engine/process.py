@@ -216,8 +216,9 @@ PROTOCOL_LINES = (AUTO_FLAGS, "INFO ", "CONV ", "READY", "T ", "P ", "PP ", "PL 
 # ---- Tenvor Blackwell Engine (engine flag --tenvor-session on). Added by Tenvor Compute LLC to its fork of Basalt
 # v0.7.3 (MIT). The engine reuses a request's state only on the keys below; an HTTP request's engine runs carry them as
 # follows: the first run `reuse=<epoch>` when the request named one (tenvor_reuse_epoch), else no key (the engine erases
-# the slot first); every later run of the same HTTP request `cont=<token>`, the continuation token the engine printed
-# (`INFO tb_cont=<hex>`) before the DONE or BDONE of the run just finished (none: no key, a cold re-read). The context
+# the slot first); every later run of the same HTTP request `cont=<token>`, the continuation token that closed the DONE or
+# BDONE line (` tbc=<hex>`) of this request's own run just finished, read on this request's own thread and kept in its own
+# context (none: no key, a cold re-read). The context
 # lives on the handler thread that runs the request (ThreadingHTTPServer: one thread per request) and is set and
 # cleared by the handler (TenvorRequest); a run outside any context carries no key, so it is cold.
 _TB_CTX = threading.local()
@@ -230,7 +231,7 @@ class TenvorRequest:
         self.epoch = int(epoch or 0)
 
     def __enter__(self):
-        _TB_CTX.state = {"reuse": self.epoch, "runs": 0}
+        _TB_CTX.state = {"reuse": self.epoch, "runs": 0, "cont": None}
         return self
 
     def __exit__(self, *exc):
@@ -238,17 +239,26 @@ class TenvorRequest:
         return False
 
 
-def tenvor_run_key(cont_token=None) -> str:
-    """The Tenvor key of the engine run about to be sent (counts the run); `cont_token` is the engine's last
-    `INFO tb_cont` value (an int when the hex had no letter, as INFO facts are read)."""
+def tenvor_note_done(fields) -> None:
+    """A DONE or BDONE line read on this thread (its words): its continuation token (` tbc=<hex>`, the last word)
+    becomes this request's, and only this request's."""
+    st = getattr(_TB_CTX, "state", None)
+    if st is None:
+        return
+    tok = next((w[4:] for w in fields if w.startswith("tbc=")), None)
+    st["cont"] = tok if tok and len(tok) == 16 and tok != "0" * 16 else None
+
+
+def tenvor_run_key() -> str:
+    """The Tenvor key of the engine run about to be sent (counts the run; a continuation token is used once)."""
     st = getattr(_TB_CTX, "state", None)
     if st is None:
         return ""
     st["runs"] += 1
     if st["runs"] == 1:
         return f" reuse={st['reuse']}" if st["reuse"] > 0 else ""
-    tok = str(cont_token).zfill(16) if cont_token is not None else ""
-    return f" cont={tok}" if len(tok) == 16 and tok != "0" * 16 else ""
+    tok, st["cont"] = st.get("cont"), None
+    return f" cont={tok}" if tok else ""
 
 
 class TenvorBusy(Exception):
@@ -890,6 +900,7 @@ class ProcessEngine:
 
     def _parse_done(self, line):
         f = line.split()
+        tenvor_note_done(f)
         self.read_ms = getattr(self, "read_ms", 0.0) + float(f[3])
         self.last = {"generated": int(f[1]), "prompt_tokens": int(f[2]), "prompt_ms": float(f[3]),
                      "decode_ms": float(f[4]), "finish": f[5]}
@@ -1433,6 +1444,7 @@ class ProcessEngine:
     def _bdone_last(self, f: list[str]):
         """This thread's `last` after a BDONE: finish, decode ms and the request's own draft counts and windows
         (optional trailing accepted, offered, windows; without them they are unknown, never an earlier run's)."""
+        tenvor_note_done(f)
         if len(f) < 5 or not isinstance(self.last, dict):
             return
         prev = {k: v for k, v in self.last.items() if k not in ("drafts_accepted", "drafts_offered", "windows", "hits", "lookups", "offloaded")}
@@ -2191,7 +2203,7 @@ class ProcessEngine:
         return str(b).zfill(16) if b is not None else ""
 
     def _tb_key(self) -> str:
-        return tenvor_run_key((self.info or {}).get("tb_cont")) if self.tenvor_session() else ""
+        return tenvor_run_key() if self.tenvor_session() else ""
 
     TB_CTL_WAIT_S = 2.0
 
