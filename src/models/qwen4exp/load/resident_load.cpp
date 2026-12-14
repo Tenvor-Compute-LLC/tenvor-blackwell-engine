@@ -102,6 +102,7 @@ int resident_load(Context& context) {
         gpu_only.insert(gpu_only.end(), stage_held.begin(), stage_held.end());
         const auto& rank = stages.empty() ? profile : profile_all;
         if (o.serve) basalt::platform::stop_memory_watchdog();
+        if (o.tenvor_ram_lend_slots >= 0) src.set_exact_lend_keep(o.tenvor_ram_lend_slots);
         bool resident_ok = src.plan_cache_complement(*context.reads, xcache, err, o.resident_pin, gpu_only, lend_from,
                                                      resident_headroom, o.resident_budget, &rank);
         std::string whole_err;
@@ -115,6 +116,11 @@ int resident_load(Context& context) {
             }
             else
                 err = whole_err + "; " + err;
+        }
+        if (o.tenvor_ram_lend_slots >= 0 && (!resident_ok || src.resident_lent_slots() != o.tenvor_ram_lend_slots)) {
+            basalt::log::error("basalt generate", "--tenvor-ram-lend-slots %lld: not met (%s)", (long long) o.tenvor_ram_lend_slots,
+                               resident_ok ? ("kept " + std::to_string(src.resident_lent_slots())).c_str() : err.c_str());
+            return 1;
         }
         if (o.serve) basalt::platform::start_memory_watchdog(o.resident_budget > 0 ? 0 : (1ull << 30));
         if (resident_ok && o.prefill_auto_fit && lend_from >= 0) {

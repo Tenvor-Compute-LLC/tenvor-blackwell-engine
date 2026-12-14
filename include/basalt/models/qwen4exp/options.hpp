@@ -128,6 +128,9 @@ struct Options : CommonOptions {
     /// the sessions back, instead of the card's free memory read at the start (which follows whatever else holds the
     /// card, a previous process included); a start with less than M MiB free refuses to serve. 0: upstream's reading.
     int64_t tenvor_kv_budget_mib = 0;
+    /// --tenvor-ram-lend-slots K (Tenvor): exactly K lend-region slots keep a RAM copy of their expert (the start refuses
+    /// otherwise); with --tenvor-session on, a prompt's loan never exceeds them. -1: upstream's reading of free RAM.
+    int64_t tenvor_ram_lend_slots = -1;
     /// gpu-mode peer: the expert tier's cards after the main one (the first is `peer_device`; -1 and empty: none), from
     /// the run's cards (CommonOptions::gpus)
     int peer_device = -1;

@@ -767,6 +767,18 @@ bool FileExpertSource::plan_cache_complement(
         bool spares_fit = false;
         keep_from = detail::choose_resident_room(slot_bytes, bytes, budget, lend_from_slot, spare_bytes, spares_fit);
         if (keep_from < 0) keep_from = n_slots;
+        if (exact_lend_keep_ >= 0) {   // Tenvor: the pinned count, never the RAM's reading; it must fit
+            const int64_t want = std::max<int64_t>(lend_from_slot, n_slots - exact_lend_keep_);
+            if (n_slots - want != exact_lend_keep_ || keep_from > want) {
+                char m[240];
+                std::snprintf(m, sizeof m, "FileExpertSource: the pinned %lld lend-region RAM copies do not fit (room for %lld of "
+                              "%lld lendable slots)", (long long) exact_lend_keep_, (long long) (n_slots - keep_from),
+                              (long long) (n_slots - lend_from_slot));
+                err = m;
+                return false;
+            }
+            keep_from = want;
+        }
         if (keep_from < n_slots) {
             std::vector<std::pair<int32_t, int32_t>> core;
             core.reserve(primary_gpu_pairs.size());

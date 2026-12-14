@@ -20,7 +20,9 @@
 #include "basalt/core/model_file.hpp"
 #include "basalt/core/ram_load.hpp"
 #include "basalt/kernels/cpu/pool.hpp"
+#include "basalt/platform/file.hpp"
 #include "basalt/platform/mapped_file.hpp"
+#include "basalt/platform/memory.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -304,6 +306,16 @@ public:
     bool repin_finish(std::string& err);
     /// Lend-region slots whose experts the compact copy holds (the last ones of the cache).
     int64_t resident_lent_slots() const { return complement_lent_slots_; }
+    /// Tenvor (--tenvor-ram-lend-slots K): the lend region keeps exactly K slots' experts in RAM (the last K), not as many
+    /// as the available RAM allows; a plan that cannot hold them fails. -1: upstream's reading of the RAM.
+    void set_exact_lend_keep(int64_t k) { exact_lend_keep_ = k; }
+    /// Tenvor (the forget's fallback, --exp tb_drop_pack=1): the experts mapping's pages handed back, then the file's
+    /// range dropped from the page cache, in that order (pages still mapped are not dropped by the advice).
+    void drop_page_cache() const {
+        if (base_ == nullptr) return;
+        (void) basalt::platform::drop_mapped_view(base_, mapped_bytes_, 0, mapped_bytes_);
+        basalt::platform::advise_dontneed(fd_, file_off_, mapped_bytes_);
+    }
 
     // ---- the resident RAM mode and the adaptive tier.  A swap puts `in` (held here) into a GPU slot and evicts
     // `out` (held only by that slot).  Before the slot is overwritten the caller copies it back into an exchange
@@ -464,6 +476,7 @@ private:
     bool complement_ready_ = false;
     uint64_t complement_locked_ = 0;          ///< bytes held in the working set (pin refused)
     int64_t complement_lent_slots_ = 0;
+    int64_t exact_lend_keep_ = -1;
     /// What finish_complement needs of plan_cache_complement's choices once the reads have landed.
     struct PendingComplement {
         double reg_s = 0;
