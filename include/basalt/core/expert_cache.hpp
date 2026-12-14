@@ -180,6 +180,8 @@ public:
     /// full - **it never evicts**, because an eviction policy has to be chosen from measurements, and a placeholder policy would set the hit
     /// rate that everything downstream is then sized against.
     int32_t admit(int64_t layer, int64_t expert);
+    /// Tenvor: how many times `admit` ran since the cache opened (a serving session expects 0).
+    int64_t admit_calls() const { return admit_calls_.load(std::memory_order_relaxed); }
 
     /// Publish a same-layer replacement after its slot copy has completed.
     void replace(int64_t layer, int32_t old_expert, int32_t new_expert) {
@@ -266,6 +268,7 @@ private:
     std::vector<int32_t> layer_next_;   ///< [n_layers] -> that layer's next free slot
     std::vector<uint64_t> off_;   // slot offsets (slots + 1 entries) when sized
     int64_t admitted_ = 0;
+    std::atomic<int64_t> admit_calls_{0};
 };
 
 }  // namespace basalt::core

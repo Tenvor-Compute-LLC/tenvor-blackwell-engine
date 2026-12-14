@@ -63,6 +63,10 @@ int64_t Engine::kv_vram_room(int side, int64_t live_free, int64_t reserve) const
     const std::optional<int64_t> budget = repro_budget(side);
     const int64_t tracked = budget ? tracked_kv_vram(side) : 0;
     const auto room = basalt::program::kv_budget_room(budget, tracked, reserve, live_free);
+    if (tb_on_ && room.usable < room.planned && !tb_live_short_.exchange(true))
+        basalt::log::error("basalt serve", "tenvor-session: the card's free memory is %lld MiB below the pinned K/V plan "
+                           "(another process holds it): this request fails and the process must be replaced",
+                           (long long) ((room.planned - room.usable) >> 20));
     if (room.usable < room.planned && !repro_kv_pressure_noted_.exchange(true, std::memory_order_relaxed)) {
         basalt::log::warn("basalt serve", "reproducible elastic KV: live room %lld bytes below plan (usable %lld bytes after reserve)",
                           (long long) (room.planned - room.usable), (long long) room.usable);
@@ -927,12 +931,19 @@ bool Engine::tb_restore_residency(std::string& e) {
         basalt::log::info("basalt serve",
                           "tenvor-session restore: %s; %lld in place, %lld displaced cleared, %lld refilled (%lld from the pack), "
                           "%lld unavailable, %lld off the start's placement after, %lld live of %lld slots, %.1f ms, peak RSS %lld MiB; "
-                          "windows since the last forget: %lld solo, %lld batch",
+                          "windows since the last forget: %lld solo, %lld batch; cache_admitted %lld; pack reads since the start %lld "
+                          "(%.1f MB)",
                           how, (long long) in_place, (long long) displaced, (long long) moved, (long long) from_pack,
                           (long long) missing, (long long) wrong_after, (long long) xcache.slots(), (long long) xcache.full_slots(),
                           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
-                          (long long) tb_peak_rss_mib(), (long long) tb_solo_windows_, (long long) tb_batch_windows_);
+                          (long long) tb_peak_rss_mib(), (long long) tb_solo_windows_, (long long) tb_batch_windows_,
+                          (long long) xcache.admit_calls(), (long long) src.file_reads(), (double) src.file_read_bytes() / 1e6);
     };
+    if (tb_live_short_) {
+        note("NOT restored (live card memory below the plan)");
+        e = "tenvor-session: the card's free memory fell below the pinned K/V plan";
+        return false;
+    }
     if (host_res.empty() && tb_res0_.empty()) { note("no expert cache"); return true; }
     if (tb_res0_.size() != host_res.size()) {
         note("no start placement taken");
@@ -1013,6 +1024,12 @@ bool Engine::tb_restore_residency(std::string& e) {
         note("NOT restored");
         e = "tenvor-session: the expert placement after the forget is not the start's";
         return false;
+    }
+    if (basalt::core::exp_flag("tb_drop_pack", 0) != 0) {
+        const auto d0 = std::chrono::steady_clock::now();
+        src.drop_page_cache();
+        basalt::log::info("basalt serve", "tenvor-session: the pack's page cache dropped in %.1f ms",
+                          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - d0).count());
     }
     note("restored");
     return true;

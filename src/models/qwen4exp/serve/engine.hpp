@@ -619,7 +619,11 @@ private:
     int64_t tb_live0_ = 0, tb_mapped0_ = 0;
     /// Tenvor session (round 6): set by the first forget; the windows run since the last forget (solo, batch) and the
     /// batch window graphs captured or given up meanwhile, reported by each restore line
-    bool tb_on_ = false;
+    bool tb_on_ = false;     ///< o.tenvor_session, set when the first slot is prepared
+    bool tb_ready_ = false;  ///< the start placement is taken: no graph set is captured after this in a session
+    /// guard 1: the K/V budget's plan was overridden by live free card memory (something else holds the card); in a
+    /// session every later window and forget fails, so the process is replaced (never a silent change of the trade)
+    mutable std::atomic<bool> tb_live_short_{false};
     uint64_t tb_forgets_seen_ = 0;
     std::string tb_start_refusal_;   ///< non-empty: the start is below the pinned plan, prepare() refuses
     int64_t tb_solo_windows_ = 0, tb_batch_windows_ = 0;   ///< the cache's live slots when the start placement was taken

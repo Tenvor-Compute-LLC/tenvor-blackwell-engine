@@ -316,10 +316,12 @@ basalt::model::Result Session::prepare() {
     // Take the shared snapshot once, after the server has reserved its checkpoint buffers; the ceiling is stated then too,
     // with nothing left to allocate.
     if (b_ == 0) {
+        e_.tb_on_ = e_.o.tenvor_session;   // round 6 item 5: from the start, not from the first forget
         e_.init_repro_kv_budget();
         if (!e_.tb_start_refusal_.empty()) return {basalt::model::Status::Error, "tenvor: " + e_.tb_start_refusal_};
         e_.state_kv_ceiling();
         e_.tb_snapshot_residency();
+        e_.tb_ready_ = true;
     }
     return {};
 }

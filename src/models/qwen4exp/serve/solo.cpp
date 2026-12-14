@@ -32,6 +32,10 @@ bool Engine::solo_enter(int b, int64_t pos) {
     // cache's tail gives it, as for a batch window's graphs.  A cache that cannot shrink was sized to leave the first set's
     // room (cache_size), so that set only has to leave the driver's floor free; a further set is captured only on a card
     // with room to spare beyond the reserve and beyond what the plan left for the first requests' own allocations
+    if (!ver.has_solo_set(view) && tb_on_ && tb_ready_) {   // guard 2: no mid-run capture (and its eviction) in a session
+        basalt::log::warn("basalt serve", "tenvor-session: slot %d's solo graphs are missing after the start: refused", b);
+        return false;
+    }
     if (!ver.has_solo_set(view)) {
         constexpr int kSoloSets = 4;
         constexpr int64_t kSoloSpareBytes = 208ll << 20;

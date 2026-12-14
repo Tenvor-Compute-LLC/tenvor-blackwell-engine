@@ -179,6 +179,7 @@ Result Session::decode_window(const basalt::model::DecodeRequest& r) {
     Session* self = this;
     std::string err;
     // a lone running slot takes the verifier's solo windows (captured graphs, no segment tables): faster than a batch window of one
+    if (e_.tb_live_short_) return {Status::Error, "tenvor-session: the card's free memory fell below the pinned K/V plan"};
     solo_win_ = e_.solo() || e_.solo_enter(b_, r.pos);
     if (solo_win_) return e_.solo_window(b_, r);
     if (e_.turns) return {Status::Error, "qwen4exp: the slot's solo windows could not start (no room for their graphs?)"};
@@ -625,7 +626,6 @@ Result Session::restore_cells_read(const std::vector<basalt::core::ConversationK
 Result Session::forget_draft_context(bool between) {
     std::string err;
     if (e_.dm_on || e_.mtp_on) return {Status::Error, "tenvor-session: only the dflash2 drafter's context can be forgotten"};
-    e_.tb_on_ = true;
     if (e_.df_on && !e_.dflash2.forget_context(err)) return {Status::Error, err};
     // the draft-length rules learn a keep threshold from every window's outcome (round 5: C kept fewer drafts after
     // its own conversation than after another text, with identical chances): back to a fresh load's
