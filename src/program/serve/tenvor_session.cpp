@@ -128,6 +128,7 @@ bool Runtime::tb_command(const std::string& line) {
     if (!tb_session) { answer(std::string("ERR ") + cmd + ": needs --tenvor-session"); return true; }
     if (batch_on()) { answer(std::string("ERR ") + cmd + ": busy"); return true; }
     char head[256];
+    tb_cont_token = 0;   // every TB command ends the last run's continuation token (TBSTATE and TBMATCH too)
     if (std::strcmp(cmd, "TBSTATE") == 0) {
         std::snprintf(head, sizeof head, "TBSTATE epoch=%llu sealed=%d held=%lld checks=%zu forgets=%llu boot=%016llx",
                       (unsigned long long) tb_epoch, tb_sealed ? 1 : 0, (long long) (tb_sealed ? tb_sealed_n : 0),
