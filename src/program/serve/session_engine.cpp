@@ -162,6 +162,8 @@ public:
         std::printf("INFO %s%s\n", (identity_words() + sessions_[0]->info_words()).c_str(),
                     sessions_[0]->prefill_yieldable() ? " prefill_yield_media=1 media_cache=1" : " media_cache=1");
         kv_ceiling_note();
+        tb_init();
+        if (tb_session) std::printf("INFO tenvor_session=1 tb_boot=%016llx\n", (unsigned long long) tb_boot);
         std::printf("READY %lld stop\n", (long long) o.max_context);
         std::fflush(stdout);
         return 0;
@@ -723,6 +725,7 @@ public:
     // no room in it.  One written from the session has the batch slots decode beside it (write_beside).
     bool park_current(size_t held, int64_t kept) override {
         ckd_finish();   // a turn checkpoint's state may still be on its way to the host
+        if (tb_session) return true;   // Tenvor: an outgoing conversation is never kept (it was erased or sealed)
         if (!live_ok || live.empty()) return true;
         if (o.conversation_cache_min_tokens > 0 && (int64_t) live.size() < o.conversation_cache_min_tokens) return true;
         if (basalt::core::conversation_keeps_latest_turn(checks, kept)) return true;

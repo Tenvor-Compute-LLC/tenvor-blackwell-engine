@@ -385,6 +385,29 @@ public:
     void take_prompt_ids(const std::string& line);
     /// PMATCH <handle> | PFREE <handle>, from the main loop.
     void prompt_command(const std::string& line);
+    // ---- Tenvor Blackwell Engine (--tenvor-session on, tenvor_session.cpp): the one slot's state is reused only by a
+    // request that names the seal epoch the engine issued for it (`reuse=E`), or by a later run of the same request
+    // (`cont=1`); every other request starts by erasing the slot.  Epochs start at a random 62-bit value drawn at start
+    // and only grow, so a handle from another process or from before an erase is never honoured by coincidence.
+    bool tb_session = false;
+    uint64_t tb_epoch = 0;          ///< the last seal epoch issued by this process (tb_epoch_base + seals)
+    uint64_t tb_boot = 0;           ///< random, drawn at start: names this engine process
+    bool tb_sealed = false;         ///< the slot holds exactly one sealed prefix, of epoch tb_epoch
+    int64_t tb_sealed_n = 0;        ///< its tokens
+    int64_t tb_last_turn_at = -1;   ///< the turn checkpoint position of the last completed, uncancelled first run (-1: none)
+    int64_t tb_last_prompt_n = 0;   ///< that run's prompt tokens (up to reply=N when given)
+    int64_t tb_last_reused = 0;     ///< the tokens that run reused
+    std::vector<int32_t> tb_last_prefix{};   ///< its first tb_last_turn_at prompt ids (what a seal must find in the checkpoint)
+    bool tb_cont_ok = false;        ///< the next run may continue the run just finished (cont=1)
+    uint64_t tb_forgets = 0;
+    /// Draws tb_boot and the epoch base (once, at start).
+    void tb_init();
+    /// Everything a conversation left in the engine gone: the slot's ids, checkpoints (their host bytes zeroed first),
+    /// K/V cells (back to the pool, unreachable), parked conversations, retained buffers; with `handles` the held
+    /// prompts too (TBFORGET between requests; a cold request keeps its own held prompt).  Counts into the pointers.
+    void tb_forget_body(bool handles, int64_t* tokens = nullptr, int64_t* checkpoints = nullptr, uint64_t* host_zeroed = nullptr);
+    /// TBFORGET | TBSEAL | TBMATCH <handle> <epoch> | TBSTATE: true when `line` was one of them (answered).
+    bool tb_command(const std::string& line);
     std::atomic<bool> stop_req{};
     std::atomic<bool> stdin_lost{};
     std::thread reader_{};

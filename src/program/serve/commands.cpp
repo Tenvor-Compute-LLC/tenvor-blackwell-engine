@@ -309,6 +309,7 @@ Flow Runtime::dispatch() {
         if (!batch_on()) stats_peer_slots();
         return Flow::next;
     }
+    if (line.rfind("TB", 0) == 0 && tb_command(line)) return Flow::next;   // Tenvor: TBFORGET, TBSEAL, TBMATCH, TBSTATE
     if (line.rfind("PMATCH ", 0) == 0 || line.rfind("PFREE ", 0) == 0) {   // a prompt held by handle, between requests and windows
         prompt_command(line);
         return Flow::next;
