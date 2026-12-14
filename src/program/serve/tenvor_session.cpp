@@ -74,7 +74,7 @@ void Runtime::tb_forget_body(bool between, int64_t* tokens, int64_t* checkpoints
         sl.partial_imgs.clear();
         sl.ids.clear();
         sl.imgs.clear();
-        if (sl.sfx) sl.sfx->reset();   // the slot's prompt-lookup history: the last conversation's tokens
+        if (!sl.active) sl.sfx = nullptr;   // the slot's prompt-lookup table: a new one at its next admission
         // between requests the cells go back to the pool too (upstream's own drop of an unheld slot); inside a request
         // its admission has already backed the cells it reads into, so they stay (the read rewrites every one it uses
         // from position 0, and no id names the old ones)
@@ -106,7 +106,7 @@ void Runtime::tb_forget_body(bool between, int64_t* tokens, int64_t* checkpoints
     tb_last_reused = 0;
     tb_last_prefix.clear();
     tb_cont_token = 0;
-    tb_forget_engine();   // the solo suffix drafter's history (the slots' below)
+    if (!tb_forget_engine()) tb_fault = true;   // prompt-lookup table, draft policies, the drafter's context rows
     ++tb_forgets;
     if (tokens != nullptr) *tokens = held;
     if (checkpoints != nullptr) *checkpoints = cks;
@@ -124,6 +124,7 @@ bool Runtime::tb_command(const std::string& line) {
         std::fflush(stdout);
     };
     if (!tb_session) { answer(std::string("ERR ") + cmd + ": needs --tenvor-session"); return true; }
+    if (tb_fault) { answer(std::string("ERR ") + cmd + ": tb_forget_incomplete"); return true; }
     if (batch_on()) { answer(std::string("ERR ") + cmd + ": busy"); return true; }
     char head[256];
     tb_cont_token = 0;   // every TB command ends the last run's continuation token (TBSTATE and TBMATCH too)

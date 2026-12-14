@@ -61,6 +61,8 @@ public:
             return false;
         }
         ctx_.reset(n_vocab, base.data(), n_base_);
+        base_ = base;              // Tenvor: what forget_context restores
+        n_vocab_ = n_vocab;
         if (cudaMemcpy(map_, base.data(), (size_t) n_base_ * 4, cudaMemcpyHostToDevice) != cudaSuccess ||
             cudaMemset(map_ + n_base_, 0xff, (size_t) (n_rows_ - n_base_) * 4) != cudaSuccess) {   // -1: unused
             (void) cudaGetLastError();
@@ -134,6 +136,26 @@ public:
         return true;
     }
 
+    /// Tenvor Blackwell Engine (added by Tenvor Compute LLC): the context rows back to a freshly loaded process's (none
+    /// used), host ring and device map alike, once any staged upload has landed. Between requests only.
+    bool forget_context(std::string& err) {
+        if (map_ == nullptr) return true;
+        if (stage_pending_) {
+            if (cudaEventSynchronize(stage_done_) != cudaSuccess) { (void) cudaGetLastError(); err = "dflash2: a staged upload did not land"; return false; }
+            stage_pending_ = false;
+        }
+        {
+            const std::lock_guard<std::mutex> lock(ctx_mu_);
+            ctx_.reset(n_vocab_, base_.data(), n_base_);
+        }
+        if (cudaMemset(map_ + n_base_, 0xff, (size_t) (n_rows_ - n_base_) * 4) != cudaSuccess || cudaDeviceSynchronize() != cudaSuccess) {
+            (void) cudaGetLastError();
+            err = "dflash2: the context rows did not clear on the device";
+            return false;
+        }
+        return true;
+    }
+
     bool on() const { return map_ != nullptr; }
     const int32_t* map() const { return map_; }
     int64_t rows() const { return n_rows_; }
@@ -143,6 +165,8 @@ private:
     int64_t n_base_ = 0, n_rows_ = 0;
     Dflash2CtxRows ctx_;
     std::mutex ctx_mu_;
+    std::vector<int32_t> base_;   ///< the listed ids (forget_context)
+    int64_t n_vocab_ = 0;
     int32_t* h_stage_ = nullptr;
     cudaEvent_t stage_done_ = nullptr;
     bool stage_pending_ = false;

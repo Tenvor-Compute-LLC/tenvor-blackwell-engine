@@ -114,6 +114,8 @@ public:
     /// writes before it reads them (pos + kept onwards, fewer than a block), so a window's rows commit before the host
     /// knows how many it keeps.
     bool commit_after(cudaEvent_t after, int sess, int n, int64_t pos, cudaStream_t s, std::string& err);
+    /// Tenvor: the draft vocabulary's context rows (every prompt and anchor of every request so far) back to none.
+    bool forget_context(std::string& err) { return vocab_map_.forget_context(err); }
     /// A batch window's context on lane 0 at once: slot i's tap rows [row0[i], row0[i] + n[i]) are positions pos[i] ..
     /// of session sess[i].  One pass of the projections over the window's rows (each row's result is its own, so the
     /// same as `commit` slot by slot), then each slot's rows into its rings.

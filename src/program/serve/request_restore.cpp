@@ -65,6 +65,11 @@ Flow Request::restore() {
     ids32 = std::vector<int32_t>(ids.begin(), ids.end());
     // Tenvor session: the request's keys alone decide whether anything is reused. Refused before anything moves: the
     // sealed prefix stays as it was (the caller erases it). Accepted: from here on nothing else is reusable.
+    if (runtime_.tb_session && runtime_.tb_fault) {   // a forget did not complete: nothing more is served
+        std::printf("ERR tb_forget_incomplete\n");
+        std::fflush(stdout);
+        return Flow::next;
+    }
     if (runtime_.tb_session) {
         bool refused = false;
         if (tb_reuse != 0 && tb_cont != 0) refused = true;
@@ -95,7 +100,14 @@ Flow Request::restore() {
             std::fflush(stdout);
             return Flow::next;
         }
-        if (tb_cont == 0 && tb_reuse == 0) runtime_.tb_forget_body(false);   // a cold request: the slot is erased first
+        if (tb_cont == 0 && tb_reuse == 0) {   // a cold request: the slot is erased first
+            runtime_.tb_forget_body(false);
+            if (runtime_.tb_fault) {
+                std::printf("ERR tb_forget_incomplete\n");
+                std::fflush(stdout);
+                return Flow::next;
+            }
+        }
         runtime_.tb_sealed = false;
         if (tb_cont == 0) {   // this run's own turn checkpoint is what a later TBSEAL may keep
             runtime_.tb_last_turn_at = -1;
