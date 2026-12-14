@@ -1025,6 +1025,11 @@ bool Engine::tb_restore_residency(std::string& e) {
         e = "tenvor-session: the expert placement after the forget is not the start's";
         return false;
     }
+    if (tb_live_short_) {   // the restore's own regrow may be the first to see it (review round 7)
+        note("NOT restored (live card memory below the plan)");
+        e = "tenvor-session: the card's free memory fell below the pinned K/V plan";
+        return false;
+    }
     if (basalt::core::exp_flag("tb_drop_pack", 0) != 0) {
         const auto d0 = std::chrono::steady_clock::now();
         src.drop_page_cache();
