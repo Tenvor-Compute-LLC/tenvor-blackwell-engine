@@ -57,6 +57,7 @@ COPY src/ /opt/engine/
 # CUDA fatbins and every function symbol are untouched (checked: the only differing bytes were in .symtab/.strtab).
 RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS="${BASALT_MODELS}" -DBUILD_TESTING=OFF \
         2>&1 | tee /src/record/configure.log \
+    && sed -E -i 's/^-- (Configuring|Generating) done \([0-9.]+s\)$/-- \1 done/' /src/record/configure.log \
     && grep -E '^[A-Z_]+:[A-Z]+=' build/CMakeCache.txt | grep -E '^(CMAKE_BUILD_TYPE|BASALT_|BUILD_TESTING|PEER_ADA|WERROR|CMAKE_CUDA_ARCHITECTURES|CMAKE_CUDA_RUNTIME_LIBRARY|CMAKE_CUDA_COMPILER:|CMAKE_CXX_COMPILER:|CMAKE_GENERATOR)' \
         > /src/record/cmake-cache-options.txt \
     && cmake --build build -j"$(nproc)" 2>&1 | tee /src/record/build-raw.log \
