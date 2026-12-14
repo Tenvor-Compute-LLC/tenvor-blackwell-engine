@@ -290,7 +290,9 @@ int token_path(Context& context) {
         thits.x_scale = drive.d.x_q8_0_hit_scale;
         thits.scratch = drive.d.hit_scratch;
         thits.hit_out = drive.d.hit_out;
-        drive.d.host_res = host_res.data();
+        // --diag-fixed-experts (Tenvor: review round 3): the decode dispatch reads the same all-absent table the verify
+        // windows read, so where an expert is computed never follows the real (load-dependent) residency
+        drive.d.host_res = o.diag_fixed_experts ? nullptr : host_res.data();
         basalt::log::info("basalt generate", "token graph hit path: %lld resident experts, decided on the device",
                      (long long) resident);
     }
