@@ -293,10 +293,11 @@ std::optional<int> parse_options(int argc, char** argv, CommonOptions& o, const 
         basalt::log::error("basalt", "--stall-seconds %d: a count of seconds, 0 = never", o.stall_seconds);
         return 2;
     }
-    if (o.tenvor_session) {   // the one shape the per-request reuse rule is written for (Tenvor Blackwell Engine)
+    // the one shape the per-request reuse rule is written for (Tenvor Blackwell Engine); checked where it serves (the
+    // server's own checks of the model run the binary without --serve, and a GPU plan reads no conversation)
+    if (o.tenvor_session && o.serve && !o.gpu_plan) {
         const char* why = nullptr;
-        if (!o.serve) why = "it is a --serve setting";
-        else if (o.max_running > 1 || o.batch != 1) why = "one slot only (--max-running 1)";
+        if (o.max_running > 1 || o.batch != 1) why = "one slot only (--max-running 1)";
         else if (o.prompt_cache != 1) why = "--prompt-cache 1 only (the turn checkpoint a seal keeps)";
         else if (o.prompt_cache_root != 0) why = "--prompt-cache-root 0 only";
         else if (o.conversation_cache_mib != 0 || o.conversation_cache_disk_mib != 0) why = "no RAM or disk conversation tier";
