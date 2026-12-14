@@ -481,6 +481,15 @@ void Runtime::end_slot(int b, const char* fin) {
     const SlotTally* tl = stats.slot(b);
     const LookupCounts lc = tl != nullptr ? tl->look : LookupCounts{};
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count();
+    if (tb_session) {   // Tenvor: a cancelled (or preempted) request leaves nothing a seal or a later run may take; the
+        // continuation token (or none) is said before BDONE, so the server holds it when it sends the next run
+        const bool ok = !sl.swapped && std::strcmp(fin, "cancel") != 0 && std::strcmp(fin, "error") != 0;
+        if (!ok) {
+            tb_last_turn_at = -1;
+            tb_last_prefix.clear();
+        }
+        tb_issue_cont(ok);
+    }
     std::printf("BDONE %d %lld %s %.1f %lld %lld %lld %lld %lld %lld\n", b, (long long) sl.produced, fin, ms,
                 (long long) sl.drafts_accepted, (long long) sl.drafts_offered, (long long) sl.windows,
                 (long long) lc.hits, (long long) lc.lookups, (long long) lc.offloaded);
@@ -513,14 +522,6 @@ void Runtime::end_slot(int b, const char* fin) {
     sl.active = false;
     sl.gap_armed = false;   // the slot's next request starts its gaps afresh (its first window is never judged)
     sl.cached = !was_swapped && o.prompt_cache > 0;
-    if (tb_session) {   // Tenvor: a cancelled (or preempted) request leaves nothing a seal or a later run may take
-        const bool ok = !was_swapped && std::strcmp(fin, "cancel") != 0 && std::strcmp(fin, "error") != 0;
-        tb_cont_ok = ok;
-        if (!ok) {
-            tb_last_turn_at = -1;
-            tb_last_prefix.clear();
-        }
-    }
     if (!sl.cached) drop_slot(b);
     sl.idle_busy = busy_now();
     sl.guard.reset();

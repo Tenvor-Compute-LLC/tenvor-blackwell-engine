@@ -51,6 +51,13 @@ void Runtime::tb_init() {
     do tb_epoch = random_u64() & ((1ull << 62) - 1); while (tb_epoch < (1ull << 20));
 }
 
+void Runtime::tb_issue_cont(bool ok) {
+    tb_cont_token = 0;
+    if (ok) do tb_cont_token = random_u64(); while (tb_cont_token == 0);
+    std::printf("INFO tb_cont=%016llx\n", (unsigned long long) tb_cont_token);
+    std::fflush(stdout);
+}
+
 void Runtime::tb_forget_body(bool between, int64_t* tokens, int64_t* checkpoints, uint64_t* host_zeroed) {
     ckd_finish();   // a checkpoint save still landing goes first
     int64_t held = (int64_t) live.size();
@@ -69,6 +76,7 @@ void Runtime::tb_forget_body(bool between, int64_t* tokens, int64_t* checkpoints
         sl.partial_imgs.clear();
         sl.ids.clear();
         sl.imgs.clear();
+        if (sl.sfx) sl.sfx->reset();   // the slot's prompt-lookup history: the last conversation's tokens
         // between requests the cells go back to the pool too (upstream's own drop of an unheld slot); inside a request
         // its admission has already backed the cells it reads into, so they stay (the read rewrites every one it uses
         // from position 0, and no id names the old ones)
@@ -99,7 +107,8 @@ void Runtime::tb_forget_body(bool between, int64_t* tokens, int64_t* checkpoints
     tb_last_prompt_n = 0;
     tb_last_reused = 0;
     tb_last_prefix.clear();
-    tb_cont_ok = false;
+    tb_cont_token = 0;
+    tb_forget_engine();   // the solo suffix drafter's history (the slots' below)
     ++tb_forgets;
     if (tokens != nullptr) *tokens = held;
     if (checkpoints != nullptr) *checkpoints = cks;
@@ -127,7 +136,7 @@ bool Runtime::tb_command(const std::string& line) {
         answer(head);
         return true;
     }
-    tb_cont_ok = false;
+    tb_cont_token = 0;
     if (std::strcmp(cmd, "TBFORGET") == 0) {
         const auto t0 = Clock::now();
         int64_t tokens = 0, cks = 0;

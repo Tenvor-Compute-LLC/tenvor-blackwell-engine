@@ -66,10 +66,17 @@ Flow Request::restore() {
     // Tenvor session: the request's keys alone decide whether anything is reused. Refused before anything moves: the
     // sealed prefix stays as it was (the caller erases it). Accepted: from here on nothing else is reusable.
     if (runtime_.tb_session) {
-        const char* refused = nullptr;
-        if (tb_reuse != 0 && tb_cont) refused = "tb_reuse_refused (reuse and cont together)";
-        else if (tb_cont) {
-            if (!runtime_.tb_cont_ok) refused = "tb_cont_refused";
+        bool refused = false;
+        if (tb_reuse != 0 && tb_cont != 0) refused = true;
+        else if (tb_cont != 0) {
+            // a continuation names the token the run just finished printed, and continues exactly what that run left
+            // (spec 2.4): its whole conversation, from the live state, nothing else
+            const std::vector<int32_t>* held = nullptr;
+            if (!runtime_.bs.empty() && runtime_.bs[0].cached && !runtime_.bs[0].active) held = &runtime_.bs[0].ids;
+            else if (runtime_.live_ok) held = &runtime_.live;
+            refused = runtime_.tb_cont_token == 0 || tb_cont != runtime_.tb_cont_token || held == nullptr ||
+                      held->empty() || (int64_t) held->size() >= n || !runtime_.req_imgs.empty() ||
+                      !basalt::core::conversation_ids_equal(held->data(), held->size(), ids32.data());
         } else if (tb_reuse != 0) {
             bool held = false;
             if (runtime_.tb_sealed && runtime_.tb_epoch == tb_reuse && n > runtime_.tb_sealed_n && runtime_.live.empty() &&
@@ -78,19 +85,19 @@ Flow Request::restore() {
                     if ((int64_t) c.ids.size() == runtime_.tb_sealed_n && c.imgs.empty() && runtime_.req_imgs.empty() &&
                         basalt::core::conversation_ids_equal(c.ids.data(), c.ids.size(), ids32.data()))
                         held = true;
-            if (!held) refused = "tb_reuse_refused";
+            refused = !held;
         }
-        if (refused != nullptr) {
-            runtime_.tb_cont_ok = false;
-            std::printf("ERR %s epoch=%llu sealed=%d held=%lld\n", refused, (unsigned long long) runtime_.tb_epoch,
-                        runtime_.tb_sealed ? 1 : 0, (long long) (runtime_.tb_sealed ? runtime_.tb_sealed_n : 0));
+        runtime_.tb_cont_token = 0;   // every run start ends the last run's continuation token
+        if (refused) {
+            // nothing of the session's state in the answer (its epoch, whether it holds a seal, how long): the caller
+            // asks GET /tenvor/v1/session (bridge only) if it must know
+            std::printf("ERR %s\n", tb_cont != 0 ? "tb_cont_refused" : "tb_reuse_refused");
             std::fflush(stdout);
             return Flow::next;
         }
-        if (!tb_cont && tb_reuse == 0) runtime_.tb_forget_body(false);   // a cold request: the slot is erased first
+        if (tb_cont == 0 && tb_reuse == 0) runtime_.tb_forget_body(false);   // a cold request: the slot is erased first
         runtime_.tb_sealed = false;
-        runtime_.tb_cont_ok = false;
-        if (!tb_cont) {   // this run's own turn checkpoint is what a later TBSEAL may keep
+        if (tb_cont == 0) {   // this run's own turn checkpoint is what a later TBSEAL may keep
             runtime_.tb_last_turn_at = -1;
             runtime_.tb_last_prompt_n = 0;
             runtime_.tb_last_reused = 0;
@@ -98,7 +105,7 @@ Flow Request::restore() {
         }
     }
     // the sources a request may take: all of them upstream; in a Tenvor session only the run this one continues
-    const bool tb_free = !runtime_.tb_session || tb_cont;
+    const bool tb_free = !runtime_.tb_session || tb_cont != 0;
     r0 = Clock::now();
     want_cvec = cvec_wanted();
     if (!restore_begin()) {
@@ -184,6 +191,16 @@ Flow Request::restore() {
     if (runtime_.tb_session && tb_reuse != 0) {   // exactly the sealed prefix, through its checkpoint (mounted below)
         resume = runtime_.tb_sealed_n;
         from_live = false;
+    } else if (runtime_.tb_session && tb_cont != 0) {   // a continuation: the live state only, all of it
+        if (runtime_.live_ok && want_cvec == runtime_.cvec_cached && starts_with(runtime_.live, runtime_.live_imgs)) {
+            resume = (int64_t) runtime_.live.size();
+            from_live = true;
+        }
+        if (!from_live || resume != (int64_t) runtime_.live.size()) {
+            std::printf("ERR tb_cont_refused\n");
+            std::fflush(stdout);
+            return Flow::next;
+        }
     } else if (tb_free && runtime_.o.prompt_cache > 0 && want_cvec == runtime_.cvec_cached) {
         if (runtime_.live_ok && starts_with(runtime_.live, runtime_.live_imgs)) { resume = (int64_t) runtime_.live.size(); from_live = true; }
         for (const ConvCheckpoint& c : runtime_.checks)

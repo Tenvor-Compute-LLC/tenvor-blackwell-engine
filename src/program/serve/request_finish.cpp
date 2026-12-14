@@ -62,14 +62,14 @@ Flow Request::complete() {
         if (!ok) {
             runtime_.tb_last_turn_at = -1;
             runtime_.tb_last_prefix.clear();
-        } else if (!tb_cont) {
+        } else if (tb_cont == 0) {
             const int64_t turn_end = req_reply > 0 && req_reply < n ? req_reply : n;
             runtime_.tb_last_turn_at = turn_at > resume ? turn_at : -1;
             runtime_.tb_last_prompt_n = turn_end;
             runtime_.tb_last_reused = resume;
             runtime_.tb_last_prefix.assign(ids32.begin(), ids32.begin() + turn_end);
         }
-        runtime_.tb_cont_ok = ok;   // a request that goes on in its batch slot: end_slot says it again at its end
+        runtime_.tb_issue_cont(ok);   // before DONE; a request that goes on in its batch slot gets another at its BDONE
     }
     // A stopped read still owns the cells before its completed checkpoints. Rewind its running state before its
     // slot keeps them, rather than holding those checkpoints with an invalid live conversation (which no park moves out).

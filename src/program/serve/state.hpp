@@ -398,7 +398,14 @@ public:
     int64_t tb_last_prompt_n = 0;   ///< that run's prompt tokens (up to reply=N when given)
     int64_t tb_last_reused = 0;     ///< the tokens that run reused
     std::vector<int32_t> tb_last_prefix{};   ///< its first tb_last_turn_at prompt ids (what a seal must find in the checkpoint)
-    bool tb_cont_ok = false;        ///< the next run may continue the run just finished (cont=1)
+    /// The one run that may continue the run just finished: its token (random, printed `INFO tb_cont=<hex>` before
+    /// that run's DONE or BDONE; 0: none). Accepted only as `cont=<hex>`, then cleared; every other run start and every
+    /// TB* command clears it.
+    uint64_t tb_cont_token = 0;
+    /// A new continuation token (ok) or none (!ok), said on stdout.
+    void tb_issue_cont(bool ok);
+    /// What a model keeps beside the conversation that a forget must also drop (the solo suffix drafter): SessionRuntime.
+    virtual void tb_forget_engine() {}
     uint64_t tb_forgets = 0;
     /// Draws tb_boot and the epoch base (once, at start).
     void tb_init();

@@ -64,7 +64,7 @@ Flow Request::parse() {
     req_logprobs = -1;   // logprobs=K (0..20): each sent pick's log probability and the row's K likeliest tokens
     req_clip = 0;   // clip=1 (GENT): max_new is a cap, cut to the room the context leaves after the prompt
     tb_reuse = 0;   // reuse=E, cont=1: Tenvor session keys (tenvor_session.cpp)
-    tb_cont = false;
+    tb_cont = 0;
     auto req_script_filter = runtime_.o.script_filter;
     if (endp != nullptr) {   // GENI takes the same keys (image requests were always greedy); its
                              // embedding file path is the first token without an =
@@ -125,17 +125,19 @@ Flow Request::parse() {
             else if (key == "clip") req_clip = std::atoi(tok.c_str() + eq + 1);
             else if (key == "reuse" || key == "cont") {   // Tenvor session: the only keys that let a request reuse anything
                 const std::string val = tok.substr(eq + 1);
-                char* ve = nullptr;
-                const unsigned long long v = std::strtoull(val.c_str(), &ve, 10);
-                const bool digits = !val.empty() && val.size() <= 20 && *ve == '\0' &&
-                                    std::all_of(val.begin(), val.end(), [](char c) { return c >= '0' && c <= '9'; });
+                const bool hex = key == "cont";   // reuse=<decimal epoch>, cont=<16 hex digits of the token>
+                const bool shaped = hex ? val.size() == 16 && std::all_of(val.begin(), val.end(), [](char c) {
+                                              return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); })
+                                        : !val.empty() && val.size() <= 20 &&
+                                              std::all_of(val.begin(), val.end(), [](char c) { return c >= '0' && c <= '9'; });
                 if (!runtime_.tb_session) { std::printf("ERR %s: needs --tenvor-session\n", key.c_str()); return Flow::next; }
-                if (!digits || (key == "cont" && v != 0 && v != 1)) {
-                    std::printf("ERR %s: expected %s\n", key.c_str(), key == "cont" ? "0 or 1" : "an epoch (an unsigned integer)");
+                const unsigned long long v = shaped ? std::strtoull(val.c_str(), nullptr, hex ? 16 : 10) : 0;
+                if (!shaped || v == 0) {
+                    std::printf("ERR %s: expected %s\n", key.c_str(), hex ? "the 16 hex digits of a continuation token" : "an epoch (an unsigned integer)");
                     return Flow::next;
                 }
                 if (key == "reuse") tb_reuse = (uint64_t) v;
-                else tb_cont = v == 1;
+                else tb_cont = (uint64_t) v;
             }
             else if (key == "ppl") req_ppl = std::atoi(tok.c_str() + eq + 1);
             else if (key == "ppl_t") req_ppl_t = std::atoi(tok.c_str() + eq + 1);

@@ -1308,6 +1308,7 @@ public:
     /// Prompt lookup (--suffix-draft) for a model whose sessions take copied drafts: the solo request's history.
     bool lookup_on() const { return o.suffix_draft > 0 && sessions_[0]->copy_drafts(); }
     std::optional<basalt::spec::SuffixDrafter> sfx;
+    void tb_forget_engine() override { if (sfx) sfx->reset(); }   // Tenvor: the solo prompt-lookup history goes too
     /// --draft-log FILE, opened once.
     FILE* draft_log() {
         static FILE* const f = basalt::platform::open_file_utf8(basalt::core::diagnostics().draft_log, "a");
