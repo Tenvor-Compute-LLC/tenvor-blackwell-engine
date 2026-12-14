@@ -51,7 +51,7 @@ void Runtime::tb_init() {
     do tb_epoch = random_u64() & ((1ull << 62) - 1); while (tb_epoch < (1ull << 20));
 }
 
-void Runtime::tb_forget_body(bool handles, int64_t* tokens, int64_t* checkpoints, uint64_t* host_zeroed) {
+void Runtime::tb_forget_body(bool between, int64_t* tokens, int64_t* checkpoints, uint64_t* host_zeroed) {
     ckd_finish();   // a checkpoint save still landing goes first
     int64_t held = (int64_t) live.size();
     int64_t cks = (int64_t) checks.size();
@@ -67,7 +67,12 @@ void Runtime::tb_forget_body(bool handles, int64_t* tokens, int64_t* checkpoints
         sl.partial_chunk = 0;
         sl.partial_prompt.clear();
         sl.partial_imgs.clear();
-        if (!sl.active) drop_slot(b);   // ids, pictures, checkpoints, its K/V cells back to the pool (kv_trim(0))
+        sl.ids.clear();
+        sl.imgs.clear();
+        // between requests the cells go back to the pool too (upstream's own drop of an unheld slot); inside a request
+        // its admission has already backed the cells it reads into, so they stay (the read rewrites every one it uses
+        // from position 0, and no id names the old ones)
+        if (between && !sl.active) drop_slot(b);
     }
     live.clear();
     live_imgs.clear();
@@ -82,8 +87,8 @@ void Runtime::tb_forget_body(bool handles, int64_t* tokens, int64_t* checkpoints
         (void) conversations->take_spilled();
         conversations->segment_pool().clear();
     }
-    shed_park_pool();
-    if (handles) {   // between requests only: a cold request keeps the prompt it was sent by handle
+    if (between) shed_park_pool();
+    if (between) {   // between requests only: a cold request keeps the prompt it was sent by handle
         std::lock_guard<std::mutex> lk(gent_mu);
         prompts.clear();
         gent_ids.clear();
@@ -184,7 +189,7 @@ bool Runtime::tb_command(const std::string& line) {
         if (!bs.empty() && !bs[0].active) consider(bs[0].checks);
     }
     if (from == nullptr) {
-        tb_forget_body(false);
+        tb_forget_body(true);
         answer("TBSEALED 0");
         return true;
     }

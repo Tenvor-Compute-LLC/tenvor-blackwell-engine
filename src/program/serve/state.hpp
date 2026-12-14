@@ -403,9 +403,10 @@ public:
     /// Draws tb_boot and the epoch base (once, at start).
     void tb_init();
     /// Everything a conversation left in the engine gone: the slot's ids, checkpoints (their host bytes zeroed first),
-    /// K/V cells (back to the pool, unreachable), parked conversations, retained buffers; with `handles` the held
-    /// prompts too (TBFORGET between requests; a cold request keeps its own held prompt).  Counts into the pointers.
-    void tb_forget_body(bool handles, int64_t* tokens = nullptr, int64_t* checkpoints = nullptr, uint64_t* host_zeroed = nullptr);
+    /// parked conversations, retained buffers; `between` (TBFORGET, a seal that keeps nothing): also the K/V cells back
+    /// to the pool and the held prompts. A cold request (not between) keeps the cells its admission backed and its own
+    /// held prompt: no id names what they held, and its read rewrites them from position 0.  Counts into the pointers.
+    void tb_forget_body(bool between, int64_t* tokens = nullptr, int64_t* checkpoints = nullptr, uint64_t* host_zeroed = nullptr);
     /// TBFORGET | TBSEAL | TBMATCH <handle> <epoch> | TBSTATE: true when `line` was one of them (answered).
     bool tb_command(const std::string& line);
     std::atomic<bool> stop_req{};
