@@ -244,6 +244,20 @@ class TenvorSession(unittest.TestCase):
         finally:
             p.TB_SHORT = False
 
+    def test_the_engine_log_stops_at_its_cap_and_never_raises(self):
+        from serve.engine.process import CappedLog
+        path = Path(self.tmp.name) / "capped.log"
+        log = CappedLog(open(path, "a", encoding="utf-8"), cap=1000)
+        for _ in range(50):
+            log.write("x" * 99 + "\n")
+            log.flush()
+        text = path.read_text()
+        self.assertLessEqual(path.stat().st_size, 1000 + 200)
+        self.assertIn("reached its 0 MB cap", text)
+        self.assertEqual(log.write("more\n"), 0)
+        log.close()
+        self.assertEqual(log.write("after close\n"), 0)   # a closed file is no error either
+
     def test_session_commands_answer_409_while_a_request_runs(self):
         done = threading.Event()
 

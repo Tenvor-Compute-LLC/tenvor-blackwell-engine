@@ -311,6 +311,52 @@ def pump_lines(stream, sink) -> None:
                 pass
 
 
+class CappedLog:
+    """Tenvor (W-LAUNCH item d): the engine log of one process, capped at `cap` bytes (64 MB: about 3.3 days of a node at ten requests
+    a minute) in the container's small /tmp. At the cap one last line says so and every later line is dropped; a
+    write never raises, so a log write cannot fail a request."""
+
+    def __init__(self, f, cap: int = 64 << 20):
+        self.f, self.cap, self.closed_by_cap = f, cap, False
+        try:
+            self.size = os.fstat(f.fileno()).st_size
+        except (OSError, ValueError, AttributeError):
+            self.size = 0
+
+    def write(self, text: str) -> int:
+        if self.closed_by_cap:
+            return 0
+        try:
+            n = len(text.encode("utf-8", "replace"))
+            if self.size + n > self.cap:
+                self.closed_by_cap = True
+                note = time.strftime(STAMP_FORMAT) + "[server] the engine log reached its %d MB cap: further lines are dropped\n" % (self.cap >> 20)
+                self.f.write(note)
+                self.f.flush()
+                return 0
+            self.f.write(text)
+            self.size += n
+            return len(text)
+        except (OSError, ValueError):
+            return 0
+
+    def flush(self) -> None:
+        try:
+            self.f.flush()
+        except (OSError, ValueError):
+            pass
+
+    def close(self) -> None:
+        self.f.close()
+
+    def fileno(self) -> int:
+        return self.f.fileno()
+
+    @property
+    def closed(self) -> bool:
+        return self.f.closed
+
+
 def stamped_writer(log):
     """The sink that writes each engine stderr line to `log` after the local time it arrived, `MM-DD HH:MM:SS `."""
     def write(line: str) -> None:
@@ -475,7 +521,7 @@ class ProcessEngine:
         self.unloaded = False            # `ended` stays True until READY
         if log:
             self._rotate_log(log)
-        self.log = open(log, "a", encoding="utf-8") if log else subprocess.DEVNULL
+        self.log = CappedLog(open(log, "a", encoding="utf-8")) if log else subprocess.DEVNULL
         loading = threading.Event()                     # set once READY: stops the narrator
         kv_rooms: list = []                             # INFO kv_room words, all in before READY: the narrator's kv line
         log_start = os.path.getsize(log) if log else 0  # where this start's log lines begin
