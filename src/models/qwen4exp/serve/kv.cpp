@@ -5,6 +5,7 @@
 #include "admission.hpp"
 #include "engine.hpp"
 
+#include <deque>
 #include <optional>
 #include <thread>
 
@@ -896,15 +897,23 @@ bool Engine::tb_restore_residency(std::string& e) {
     const auto& lay = basalt::kernels::cpu::expert_layout();
     std::string ferr;
     int64_t moved = 0, missing = 0;
+    std::deque<std::vector<uint8_t>> staged;   // blobs read from the pack, alive until the queued copies have landed
     for (size_t j = 0; j < host_res.size(); ++j)   // nothing is resident unless it is where the start put it
         if (host_res[j] >= 0 && host_res[j] != tb_res0_[j]) host_res[j] = basalt::core::kNotResident;
     for (size_t j = 0; j < tb_res0_.size(); ++j) {
         const int32_t slot = tb_res0_[j];
         if (slot < 0 || host_res[j] == slot) continue;
         const int64_t layer = (int64_t) j / g.n_expert, ex = (int64_t) j % g.n_expert;
-        const uint8_t* b = slot < live ? srcp->blob(layer, ex) : nullptr;
-        if (b == nullptr) { ++missing; continue; }
-        if (!xc.fill_slot_queued(slot, b, ferr, (int64_t) lay.blob_size(layer, ex))) {
+        if (slot >= live) { ++missing; continue; }
+        // the start's VRAM experts have no RAM copy (the complement holds the others): read from the pack when needed
+        const int64_t bytes = (int64_t) lay.blob_size(layer, ex);
+        const uint8_t* b = srcp->blob(layer, ex);
+        if (b == nullptr) {
+            staged.emplace_back((size_t) bytes);
+            if (!srcp->copy_blob(layer, ex, staged.back().data())) { staged.pop_back(); ++missing; continue; }
+            b = staged.back().data();
+        }
+        if (!xc.fill_slot_queued(slot, b, ferr, bytes)) {
             e = "tenvor-session: restoring the expert cache failed: " + ferr;
             return false;
         }
