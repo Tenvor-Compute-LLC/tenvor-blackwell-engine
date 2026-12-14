@@ -1745,6 +1745,11 @@ private:
         dc.lookups = c.lookups - counts0_.lookups;
         dc.offloaded = c.offloaded - counts0_.offloaded;
         dc.file_blobs = c.files - counts0_.files;
+        // Tenvor (finding 3): the request's pack reads on every path, in DONE's file fields and the request's log line
+        if (runtime_.tb_session) {
+            dc.file_blobs = c.pack_reads - counts0_.pack_reads;
+            dc.file_mb = c.pack_mb - counts0_.pack_mb;
+        }
         return dc;
     }
     void report_request(const DoneCounts& dc) override { report_expert_counts(dc); }

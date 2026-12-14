@@ -516,6 +516,11 @@ void Runtime::end_slot(int b, const char* fin) {
                           (long long) (sl.sum_drafts_accepted + sl.drafts_accepted), (long long) (sl.sum_drafts_offered + sl.drafts_offered),
                           sl.checks.size(), std::strcmp(fin, "cancel") == 0 ? " (cancelled)" : "");
         log_expert_counts(sl.sum_hits + lc.hits, sl.sum_lookups + lc.lookups, sl.sum_offloaded + lc.offloaded);
+        if (tb_session) {   // finding 3: the request's pack reads, whole request, in the engine's own log
+            const auto c = slot_session(b).expert_counts();
+            basalt::log::info("basalt serve", "tenvor-session: the request read %lld experts (%.1f MB) from the pack",
+                              (long long) (c.pack_reads - sl.pack_reads0), c.pack_mb - sl.pack_mb0);
+        }
     }
     const bool was_swapped = sl.swapped;
     sl.swapped = false;

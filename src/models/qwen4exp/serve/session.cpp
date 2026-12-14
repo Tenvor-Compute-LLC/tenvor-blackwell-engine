@@ -729,6 +729,8 @@ Session::ExpertCounts Session::expert_counts() const {
     o.lookups = c.lookups;
     o.offloaded = c.offloaded;
     o.files = c.files;
+    o.pack_reads = e_.src.file_reads();
+    o.pack_mb = (double) e_.src.file_read_bytes() / 1e6;
     return o;
 }
 

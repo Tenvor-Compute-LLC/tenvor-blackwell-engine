@@ -133,6 +133,9 @@ Flow Request::complete() {
     // the thread that reads this run's DONE holds it, whatever other request runs meanwhile
     char tbc[32] = "";
     if (runtime_.tb_session) std::snprintf(tbc, sizeof tbc, " tbc=%016llx", (unsigned long long) runtime_.tb_cont_token);
+    if (runtime_.tb_session && !ram_out && runtime_.admit_slot < 0)   // finding 3: in the engine's own log
+        basalt::log::info("basalt serve", "tenvor-session: the request read %lld experts (%.1f MB) from the pack, %lld from RAM",
+                          (long long) dc.file_blobs, dc.file_mb, (long long) dc.ram_blobs);
     if (!ram_out) std::printf("DONE %lld %lld %.1f %.1f %s %lld %lld %lld %lld %lld %lld %lld %.1f %lld %lld %lld%s\n",
                 (long long) produced_n,
                 (long long) n, prompt_ms, decode_ms, finish, (long long) draft_accepted, (long long) draft_offered,
@@ -207,6 +210,11 @@ Flow Request::complete() {
             sl.sum_hits = dc.hits;
             sl.sum_lookups = dc.lookups;
             sl.sum_offloaded = dc.offloaded;
+            {   // the counters as they stood when the request began: now less what the request has read so far
+                const auto c = runtime_.slot_session(runtime_.admit_slot).expert_counts();
+                sl.pack_reads0 = c.pack_reads - dc.file_blobs;
+                sl.pack_mb0 = c.pack_mb - dc.file_mb;
+            }
             in_batch = true;
             sl.ids = runtime_.live;
             sl.cvec = runtime_.cvec_cached;
