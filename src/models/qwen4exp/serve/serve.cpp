@@ -1,5 +1,6 @@
 // src/models/qwen4exp/serve/serve.cpp - Flash-Next's engine handed to the shared server: the slots' sessions, the model they
 // belong to, and the checks that run in place of serving.
+#include "basalt/core/diag.hpp"
 #include "basalt/core/elastic_kv.hpp"
 #include "basalt/core/gpu_mem_info.hpp"
 #include "basalt/core/load_progress.hpp"
@@ -317,6 +318,13 @@ basalt::model::Result Session::prepare() {
     // with nothing left to allocate.
     if (b_ == 0) {
         e_.tb_on_ = e_.o.tenvor_session;   // round 6 item 5: from the start, not from the first forget
+#ifndef TENVOR_TEST_BUILD
+        // a release session engine takes no experiment switch (the comparison switches tb_loan_cap / tb_drop_pack and the
+        // test build's tb_verify_slots among them): every --exp is refused (review round 7)
+        if (e_.tb_on_ && !basalt::core::diagnostics().exp.empty())
+            return {basalt::model::Status::Error, "tenvor: a session engine takes no --exp switch (" +
+                                                      basalt::core::diagnostics().exp.begin()->first + ")"};
+#endif
         e_.init_repro_kv_budget();
         if (!e_.tb_start_refusal_.empty()) return {basalt::model::Status::Error, "tenvor: " + e_.tb_start_refusal_};
         e_.state_kv_ceiling();
@@ -327,6 +335,9 @@ basalt::model::Result Session::prepare() {
 }
 
 int Engine::serve() {
+    // Tenvor: the session's rules (the loan cap, no own prompt buffers chosen from live memory) hold from the start's own
+    // warm-up reads on, before the placement snapshot
+    tb_on_ = o.tenvor_session;
     const int n = std::max(o.batch, 1);
     slot_shared.set_slots(n);
     basalt::model::Started started;
