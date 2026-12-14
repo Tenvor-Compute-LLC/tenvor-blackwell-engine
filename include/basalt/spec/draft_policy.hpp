@@ -86,9 +86,9 @@ public:
     /// Tenvor (diagnostic, --draft-log): an FNV-1a hash of every learned field and the round count.
     unsigned long long state_hash() const {
         unsigned long long h = 1469598103934665603ULL;
-        const auto mix = [&h](const void* p, size_t n) {
+        const auto mix = [&h](const void* p, unsigned long n) {
             const unsigned char* b = (const unsigned char*) p;
-            for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ULL; }
+            for (unsigned long i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ULL; }
         };
         mix(&scale_, sizeof scale_); mix(base_.data(), sizeof base_); mix(base_n_.data(), sizeof base_n_);
         mix(seen_.data(), sizeof seen_); mix(&round_, sizeof round_); mix(mtp_tok_.data(), sizeof mtp_tok_);
