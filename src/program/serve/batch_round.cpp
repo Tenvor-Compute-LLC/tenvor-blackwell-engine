@@ -483,12 +483,12 @@ void Runtime::end_slot(int b, const char* fin) {
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count();
     if (tb_session) {   // Tenvor: a cancelled (or preempted) request leaves nothing a seal or a later run may take; the
         // continuation token (or none) is said before BDONE, so the server holds it when it sends the next run
-        const bool ok = !sl.swapped && std::strcmp(fin, "cancel") != 0 && std::strcmp(fin, "error") != 0;
-        if (!ok) {
+        const bool cont_ok = !sl.swapped && std::strcmp(fin, "error") != 0;   // a stopped run may be continued
+        if (!cont_ok || std::strcmp(fin, "cancel") == 0) {   // ... but only a whole run may be sealed
             tb_last_turn_at = -1;
             tb_last_prefix.clear();
         }
-        tb_issue_cont(ok);
+        tb_issue_cont(cont_ok);
     }
     char tbc[32] = "";   // Tenvor session: the run's continuation token closes its own BDONE line
     if (tb_session) std::snprintf(tbc, sizeof tbc, " tbc=%016llx", (unsigned long long) tb_cont_token);

@@ -623,6 +623,29 @@ uint64_t Dflash2Drafter::ring_set_bytes() const {
     return (uint64_t) c_.layers * 2 * (uint64_t) cap_ * (uint64_t) c_.n_kv * (uint64_t) c_.head_dim * 2;
 }
 
+// Tenvor Blackwell Engine (added by Tenvor Compute LLC): a forget leaves the drafter as a fresh load does. A prompt read
+// commits ring rows for part of the prompt only, so rows a previous conversation wrote at the same positions were read by
+// the next request's drafts (review round 3); zeroed here, as rings_for zeroes a new set.
+bool Dflash2Drafter::forget_context(std::string& err) {
+    if (!vocab_map_.forget_context(err)) return false;
+    const uint64_t one = (uint64_t) cap_ * (uint64_t) c_.n_kv * (uint64_t) c_.head_dim * 2;
+    for (size_t sess = 0; sess < rings_.size(); ++sess) {
+        if (!has_rings((int) sess)) continue;
+        for (const Ring& r : rings_[sess])
+            if ((r.k != nullptr && cudaMemset(r.k, 0, one) != cudaSuccess) || (r.v != nullptr && cudaMemset(r.v, 0, one) != cudaSuccess)) {
+                err = std::string("dflash2: zeroing the rings on a forget: ") + cudaGetErrorString(cudaGetLastError());
+                return false;
+            }
+    }
+    if (cudaDeviceSynchronize() != cudaSuccess) {
+        err = std::string("dflash2: the rings' zeroing: ") + cudaGetErrorString(cudaGetLastError());
+        return false;
+    }
+    std::lock_guard<std::mutex> guard(from_mu_);
+    for (int64_t& f : from_) f = 0;
+    return true;
+}
+
 void Dflash2Drafter::forget_before(int sess, int64_t pos) {
     std::lock_guard<std::mutex> guard(from_mu_);
     if (sess >= 0 && (size_t) sess < from_.size()) from_[(size_t) sess] = std::max<int64_t>(pos, 0);

@@ -79,9 +79,13 @@ Flow Request::restore() {
             const std::vector<int32_t>* held = nullptr;
             if (!runtime_.bs.empty() && runtime_.bs[0].cached && !runtime_.bs[0].active) held = &runtime_.bs[0].ids;
             else if (runtime_.live_ok) held = &runtime_.live;
-            refused = runtime_.tb_cont_token == 0 || tb_cont != runtime_.tb_cont_token || held == nullptr ||
-                      held->empty() || (int64_t) held->size() >= n || !runtime_.req_imgs.empty() ||
-                      !basalt::core::conversation_ids_equal(held->data(), held->size(), ids32.data());
+            // the token is the claim: a wrong or spent one is refused. With the right one, a prompt that does not
+            // continue exactly what the run left (the server rewrote its tail, a budget's closing words) is read cold:
+            // the slot is erased first, as for any cold request, and nothing is reused
+            refused = runtime_.tb_cont_token == 0 || tb_cont != runtime_.tb_cont_token;
+            if (!refused && (held == nullptr || held->empty() || (int64_t) held->size() >= n || !runtime_.req_imgs.empty() ||
+                             !basalt::core::conversation_ids_equal(held->data(), held->size(), ids32.data())))
+                tb_cont = 0;   // a cold run of the same request
         } else if (tb_reuse != 0) {
             bool held = false;
             if (runtime_.tb_sealed && runtime_.tb_epoch == tb_reuse && n > runtime_.tb_sealed_n && runtime_.live.empty() &&
